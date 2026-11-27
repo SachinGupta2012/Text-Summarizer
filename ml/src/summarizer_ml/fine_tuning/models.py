@@ -139,4 +139,3 @@ class TokenizedTrainingExample(BaseModel):
     attention_mask: tuple[int, ...]
     labels: tuple[int, ...]
     length: int = Field(ge=1)
-

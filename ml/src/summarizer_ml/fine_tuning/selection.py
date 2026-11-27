@@ -57,10 +57,7 @@ def _iter_examples(phase4_directory: Path) -> Iterator[SftExample]:
 
 def _phase4_integrity_passed(manifest: Phase4Manifest) -> bool:
     values = manifest.integrity.model_dump()
-    return all(
-        value if type(value) is bool else value == 0
-        for value in values.values()
-    )
+    return all(value if type(value) is bool else value == 0 for value in values.values())
 
 
 def _balanced_sample(
@@ -298,4 +295,3 @@ def prepare_phase6_selection(
     )
     _atomic_write(manifest_path, manifest.model_dump_json(indent=2) + "\n")
     return Phase6SelectionResult(output_directory=output_directory, manifest=manifest)
-

@@ -12,12 +12,12 @@ COPY --from=uv /uv /uvx /bin/
 WORKDIR /app
 
 COPY pyproject.toml uv.lock ./
-COPY services/api/pyproject.toml services/api/README.md services/api/
+COPY backend/pyproject.toml backend/README.md backend/
 COPY ml/pyproject.toml ml/README.md ml/
 
 RUN uv sync --frozen --no-dev --package summarizer-api --no-install-workspace
 
-COPY services/api/src services/api/src
+COPY backend/src backend/src
 RUN uv sync --frozen --no-dev --package summarizer-api --no-editable
 
 RUN addgroup --system app && adduser --system --ingroup app app

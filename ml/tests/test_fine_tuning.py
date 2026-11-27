@@ -60,16 +60,8 @@ def _write_phase4(root: Path) -> tuple[SftExample, ...]:
     datasets = ("billsum", "cnn_dailymail", "govreport")
     examples = tuple(
         [
-            *(
-                _example(dataset, "train", index)
-                for dataset in datasets
-                for index in range(10)
-            ),
-            *(
-                _example(dataset, "validation", index)
-                for dataset in datasets
-                for index in range(5)
-            ),
+            *(_example(dataset, "train", index) for dataset in datasets for index in range(10)),
+            *(_example(dataset, "validation", index) for dataset in datasets for index in range(5)),
             *(_example(dataset, "test", index) for dataset in datasets for index in range(2)),
         ]
     )
@@ -119,9 +111,7 @@ def _write_phase4(root: Path) -> tuple[SftExample, ...]:
         integrity=integrity,
         output_artifacts=(),
     )
-    (root / "phase4-manifest.json").write_text(
-        manifest.model_dump_json(indent=2), encoding="utf-8"
-    )
+    (root / "phase4-manifest.json").write_text(manifest.model_dump_json(indent=2), encoding="utf-8")
     return examples
 
 
@@ -154,9 +144,7 @@ class FakeTokenizer:
         add_generation_prompt: bool,
     ) -> str:
         assert not tokenize
-        rendered = " ".join(
-            f"<{message['role']}> {message['content']}" for message in conversation
-        )
+        rendered = " ".join(f"<{message['role']}> {message['content']}" for message in conversation)
         if add_generation_prompt:
             rendered += " <assistant>"
         return rendered

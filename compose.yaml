@@ -4,13 +4,19 @@ services:
   api:
     build:
       context: .
-      dockerfile: services/api/Dockerfile
+      dockerfile: backend/Dockerfile
     environment:
       APP_ENV: ${APP_ENV:-development}
       APP_VERSION: ${APP_VERSION:-0.1.0}
       API_HOST: 0.0.0.0
       API_PORT: 8000
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3000}
+      HF_SPACE_URL: ${HF_SPACE_URL:-}
+      HF_TOKEN: ${HF_TOKEN:-}
+      HF_SPACE_API_NAME: ${HF_SPACE_API_NAME:-summarize}
+      HF_SPACE_TIMEOUT_SECONDS: ${HF_SPACE_TIMEOUT_SECONDS:-300}
+      HF_EXPECTED_ADAPTER_SHA256: ${HF_EXPECTED_ADAPTER_SHA256:-a8ed6b85c522b5d5edacf4ad04d7d19ccfc78092c385745d53ba4013f460299b}
     init: true
     ports:
       - '${API_PORT:-8000}:8000'
@@ -38,7 +44,7 @@ services:
   web:
     build:
       context: .
-      dockerfile: apps/web/Dockerfile
+      dockerfile: frontend/Dockerfile
     environment:
       API_INTERNAL_URL: http://api:8000
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}

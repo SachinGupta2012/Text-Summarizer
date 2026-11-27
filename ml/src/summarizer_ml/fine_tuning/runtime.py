@@ -45,4 +45,3 @@ def project_runtime(
         projected_seconds=projected_seconds,
         projected_hours=projected_seconds / 3_600,
     )
-

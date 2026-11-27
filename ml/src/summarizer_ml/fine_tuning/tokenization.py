@@ -117,4 +117,3 @@ def tokenize_sft_batch(
             )
         )
     return tuple(tokenized)
-
