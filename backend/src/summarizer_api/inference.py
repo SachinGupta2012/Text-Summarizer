@@ -30,6 +30,8 @@ class RemoteSummary:
     routed_to_chunking: bool
     chunks: int
     policy_decision: str | None
+    mode: str
+    length: int
 
 
 class GradioSpaceClient:
@@ -72,20 +74,36 @@ class GradioSpaceClient:
         except (TimeoutError, URLError) as error:
             raise RemoteInferenceUnavailable("The inference Space is unavailable.") from error
 
-    def summarize(self, text: str, domain: str, focus: str | None) -> RemoteSummary:
+    def summarize(
+        self,
+        text: str,
+        domain: str,
+        focus: str | None,
+        mode: str = "paragraph",
+        length: int = 3,
+    ) -> RemoteSummary:
         if not self._request_slot.acquire(blocking=False):
             raise RemoteInferenceUnavailable(
                 "The inference service is busy. Retry after the current summary finishes."
             )
         try:
-            return self._summarize(text, domain, focus)
+            return self._summarize(text, domain, focus, mode, length)
         finally:
             self._request_slot.release()
 
-    def _summarize(self, text: str, domain: str, focus: str | None) -> RemoteSummary:
+    def _summarize(
+        self,
+        text: str,
+        domain: str,
+        focus: str | None,
+        mode: str,
+        length: int,
+    ) -> RemoteSummary:
         endpoint = quote(self.api_name, safe="")
         submit_url = f"{self.base_url}/gradio_api/call/{endpoint}"
-        request_body = json.dumps({"data": [text, domain, focus or ""]}).encode("utf-8")
+        request_body = json.dumps({"data": [text, domain, focus or "", mode, length]}).encode(
+            "utf-8"
+        )
         submit = Request(
             submit_url,
             data=request_body,
@@ -121,6 +139,17 @@ class GradioSpaceClient:
             elif line.startswith("data:") and current_event == "complete":
                 return GradioSpaceClient._decode_json(line.partition(":")[2].strip())
             elif line.startswith("data:") and current_event == "error":
+                error_payload = GradioSpaceClient._decode_json(line.partition(":")[2].strip())
+                if isinstance(error_payload, dict):
+                    title = error_payload.get("title")
+                    message = error_payload.get("error")
+                    if title == "ZeroGPU quota exceeded" or (
+                        isinstance(message, str) and "ZeroGPU quota" in message
+                    ):
+                        raise RemoteInferenceUnavailable(
+                            "The inference Space has insufficient ZeroGPU quota. Retry after its "
+                            "quota resets."
+                        )
                 raise RemoteInferenceError("The inference Space failed while generating a summary.")
         raise RemoteInferenceError("The inference Space returned no completed result.")
 
@@ -141,6 +170,12 @@ class GradioSpaceClient:
         policy = value.get("policy_decision")
         if policy is not None and not isinstance(policy, str):
             raise RemoteInferenceError("The inference Space returned an invalid policy decision.")
+        mode = value.get("mode")
+        length = value.get("length")
+        if mode not in {"paragraph", "bullet_points"} or type(length) is not int:
+            raise RemoteInferenceError("The inference Space returned invalid output controls.")
+        if not 1 <= length <= 5:
+            raise RemoteInferenceError("The inference Space returned an invalid summary length.")
         adapter_sha256 = value.get("adapter_sha256")
         if not isinstance(adapter_sha256, str):
             raise RemoteInferenceError("The inference Space returned no adapter identity.")
@@ -161,4 +196,6 @@ class GradioSpaceClient:
             routed_to_chunking=value["routed_to_chunking"],
             chunks=value["chunks"],
             policy_decision=policy,
+            mode=mode,
+            length=length,
         )

@@ -24,6 +24,12 @@ class Settings(BaseSettings):
         default="a8ed6b85c522b5d5edacf4ad04d7d19ccfc78092c385745d53ba4013f460299b",
         pattern=r"^[0-9a-f]{64}$",
     )
+    document_max_upload_mib: int = Field(default=10, ge=1, le=50)
+    document_max_pdf_pages: int = Field(default=30, ge=1, le=200)
+    document_max_extracted_characters: int = Field(default=100_000, ge=50, le=500_000)
+    document_max_docx_expanded_mib: int = Field(default=50, ge=1, le=250)
+    document_parse_timeout_seconds: float = Field(default=15, gt=0, le=60)
+    document_keyword_count: int = Field(default=10, ge=3, le=20)
 
     @field_validator("hf_space_url", "hf_token", "hf_expected_adapter_sha256", mode="before")
     @classmethod

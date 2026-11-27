@@ -23,6 +23,8 @@ MAX_SOURCE_CHARACTERS = 100_000
 MAX_CHUNKS = 6
 CHUNK_OVERLAP_TOKENS = 64
 INTERMEDIATE_MAX_NEW_TOKENS = 384
+SUMMARY_TOKEN_LIMITS = {1: 128, 2: 256, 3: 384, 4: 512, 5: 768}
+SUMMARY_MODES = {"paragraph", "bullet_points"}
 
 SYSTEM_PROMPT = (
     "You are a precise document summarization assistant. Preserve important facts, entities, "
@@ -88,20 +90,34 @@ def _verify_package(package_directory: Path) -> tuple[dict[str, Any], dict[str, 
     return manifest, policy
 
 
-def _instruction(domain: str, focus: str) -> str:
+def _instruction(domain: str, focus: str, mode: str, length: int) -> str:
     label = DOMAIN_LABELS[domain]
+    style = (
+        "Use clear bullet points, with each bullet containing one grounded fact."
+        if mode == "bullet_points"
+        else "Write a coherent paragraph summary."
+    )
+    length_guidance = {
+        1: "Keep it very short.",
+        2: "Keep it concise.",
+        3: "Use a balanced level of detail.",
+        4: "Provide a detailed summary.",
+        5: "Provide a comprehensive summary while avoiding repetition.",
+    }[length]
     if focus:
-        return f"Summarize the following {label} specifically for this request:\n{focus}"
-    if domain == "meeting":
-        return (
+        task = f"Summarize the following {label} specifically for this request:\n{focus}"
+    elif domain == "meeting":
+        task = (
             "Summarize the meeting transcript, including key topics, decisions, and action items."
         )
-    if domain == "customer_support":
-        return (
+    elif domain == "customer_support":
+        task = (
             "Summarize the customer-support conversation, including the customer's issue, "
             "actions taken, and final resolution."
         )
-    return f"Summarize the following {label}."
+    else:
+        task = f"Summarize the following {label}."
+    return f"{task}\n{style} {length_guidance}"
 
 
 @dataclass(frozen=True)
@@ -141,32 +157,46 @@ class SummarizerRuntime:
         self.model = self.model.to("cuda").eval()
         self._lock = threading.Lock()
 
-    def _messages(self, source: str, domain: str, focus: str) -> list[dict[str, str]]:
+    def _messages(
+        self, source: str, domain: str, focus: str, mode: str, length: int
+    ) -> list[dict[str, str]]:
         return [
             {"role": "system", "content": SYSTEM_PROMPT},
             {
                 "role": "user",
-                "content": f"{_instruction(domain, focus)}\n\n<source>\n{source}\n</source>",
+                "content": (
+                    f"{_instruction(domain, focus, mode, length)}\n\n<source>\n{source}\n</source>"
+                ),
             },
         ]
 
-    def _prompt(self, source: str, domain: str, focus: str) -> str:
+    def _prompt(self, source: str, domain: str, focus: str, mode: str, length: int) -> str:
         return str(
             self.tokenizer.apply_chat_template(
-                self._messages(source, domain, focus),
+                self._messages(source, domain, focus, mode, length),
                 tokenize=False,
                 add_generation_prompt=True,
             )
         )
 
-    def _prompt_tokens(self, source: str, domain: str, focus: str) -> int:
+    def _prompt_tokens(self, source: str, domain: str, focus: str, mode: str, length: int) -> int:
         return len(
-            self.tokenizer.encode(self._prompt(source, domain, focus), add_special_tokens=False)
+            self.tokenizer.encode(
+                self._prompt(source, domain, focus, mode, length), add_special_tokens=False
+            )
         )
 
-    def _generate(self, source: str, domain: str, focus: str, limit: int) -> GeneratedText:
+    def _generate(
+        self,
+        source: str,
+        domain: str,
+        focus: str,
+        mode: str,
+        length: int,
+        limit: int,
+    ) -> GeneratedText:
         encoded = self.tokenizer(
-            self._prompt(source, domain, focus),
+            self._prompt(source, domain, focus, mode, length),
             add_special_tokens=False,
             return_tensors="pt",
         )
@@ -190,9 +220,9 @@ class SummarizerRuntime:
             raise RuntimeError("The model returned an empty summary.")
         return GeneratedText(text=text, tokens=len(generated))
 
-    def _chunks(self, source: str, domain: str, focus: str) -> list[str]:
+    def _chunks(self, source: str, domain: str, focus: str, mode: str, length: int) -> list[str]:
         source_ids = self.tokenizer.encode(source, add_special_tokens=False)
-        overhead = self._prompt_tokens("", domain, focus)
+        overhead = self._prompt_tokens("", domain, focus, mode, length)
         budget = max(512, self.direct_input_token_limit - overhead - 64)
         step = budget - CHUNK_OVERLAP_TOKENS
         chunks = [
@@ -206,7 +236,9 @@ class SummarizerRuntime:
             )
         return chunks
 
-    def summarize(self, source: str, domain: str, focus: str) -> dict[str, Any]:
+    def summarize(
+        self, source: str, domain: str, focus: str, mode: str, length: int
+    ) -> dict[str, Any]:
         source = source.strip()
         focus = focus.strip()
         if len(source) < 50:
@@ -215,22 +247,29 @@ class SummarizerRuntime:
             raise ValueError(f"The source exceeds the {MAX_SOURCE_CHARACTERS:,}-character limit.")
         if domain not in DOMAIN_LABELS:
             raise ValueError("Unsupported document domain.")
+        if mode not in SUMMARY_MODES:
+            raise ValueError("Unsupported summary mode.")
+        if length not in SUMMARY_TOKEN_LIMITS:
+            raise ValueError("Summary length must be between 1 and 5.")
 
         source_tokens = len(self.tokenizer.encode(source, add_special_tokens=False))
         routed_to_chunking = (
-            self._prompt_tokens(source, domain, focus) > self.direct_input_token_limit
+            self._prompt_tokens(source, domain, focus, mode, length) > self.direct_input_token_limit
         )
+        output_limit = min(self.max_new_tokens, SUMMARY_TOKEN_LIMITS[length])
         with self._lock:
             if not routed_to_chunking:
-                result = self._generate(source, domain, focus, self.max_new_tokens)
+                result = self._generate(source, domain, focus, mode, length, output_limit)
                 chunks = 1
             else:
-                source_chunks = self._chunks(source, domain, focus)
+                source_chunks = self._chunks(source, domain, focus, mode, length)
                 partials = [
                     self._generate(
                         chunk,
                         domain,
                         focus,
+                        "paragraph",
+                        3,
                         min(INTERMEDIATE_MAX_NEW_TOKENS, self.max_new_tokens),
                     ).text
                     for chunk in source_chunks
@@ -239,7 +278,7 @@ class SummarizerRuntime:
                     f"Partial summary {index}:\n{partial}"
                     for index, partial in enumerate(partials, start=1)
                 )
-                result = self._generate(synthesis_source, domain, focus, self.max_new_tokens)
+                result = self._generate(synthesis_source, domain, focus, mode, length, output_limit)
                 chunks = len(source_chunks)
 
         return {
@@ -251,20 +290,30 @@ class SummarizerRuntime:
             "chunks": chunks,
             "policy_decision": self.policy.get("policy_decision"),
             "adapter_sha256": self.adapter_sha256,
+            "mode": mode,
+            "length": length,
         }
 
 
 RUNTIME: SummarizerRuntime | None = None
 
 
-@spaces.GPU(duration=180)
-def summarize(source: str, domain: str, focus: str) -> dict[str, Any]:
+def estimate_gpu_duration(source: str, domain: str, focus: str, mode: str, length: int) -> int:
+    """Reserve realistic GPU time while allowing extra time for long-document chunking."""
+
+    del domain, focus, mode
+    estimated_segments = min(MAX_CHUNKS, max(1, (len(source) + 19_999) // 20_000))
+    return min(90, 15 + int(length) * 3 + estimated_segments * 10)
+
+
+@spaces.GPU(duration=estimate_gpu_duration)
+def summarize(source: str, domain: str, focus: str, mode: str, length: int) -> dict[str, Any]:
     """Generate one policy-compliant summary on dynamically allocated ZeroGPU hardware."""
 
     if RUNTIME is None:
         raise gr.Error("The model runtime has not finished loading.")
     try:
-        return RUNTIME.summarize(source, domain, focus)
+        return RUNTIME.summarize(source, domain, focus, mode, int(length))
     except (RuntimeError, ValueError) as error:
         raise gr.Error(str(error)) from error
 
@@ -286,6 +335,12 @@ demo = gr.Interface(
             label="Optional focus",
             placeholder="For example: decisions, obligations, or a specific question",
         ),
+        gr.Radio(
+            choices=["paragraph", "bullet_points"],
+            value="paragraph",
+            label="Summary mode",
+        ),
+        gr.Slider(minimum=1, maximum=5, step=1, value=3, label="Summary length"),
     ],
     outputs=gr.JSON(label="Summary result"),
     title="Qwen3 Summarizer",

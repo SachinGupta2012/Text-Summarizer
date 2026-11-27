@@ -24,7 +24,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_origins=[resolved_settings.frontend_origin],
         allow_credentials=False,
         allow_methods=["GET", "POST"],
-        allow_headers=["Content-Type"],
+        allow_headers=["Content-Type", "Authorization"],
     )
     application.state.summary_provider = None
     if resolved_settings.hf_space_url is not None:

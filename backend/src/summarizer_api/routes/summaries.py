@@ -1,12 +1,22 @@
-"""Document summarization endpoint backed by the private ZeroGPU Space."""
+"""Stateless text and document summarization endpoints."""
 
 from __future__ import annotations
 
-from typing import Literal, Protocol, cast
+from functools import partial
+from typing import Annotated, Literal, Protocol, cast
 
-from fastapi import APIRouter, HTTPException, Request, status
+import anyio
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile, status
 from pydantic import BaseModel, Field
 
+from summarizer_api.config import Settings
+from summarizer_api.documents import (
+    DocumentLimits,
+    DocumentProcessingError,
+    ParsedDocument,
+    extract_keywords,
+    parse_document,
+)
 from summarizer_api.inference import (
     RemoteInferenceError,
     RemoteInferenceUnavailable,
@@ -22,18 +32,33 @@ DocumentDomain = Literal[
     "meeting",
     "customer_support",
 ]
+SummaryMode = Literal["paragraph", "bullet_points"]
+SourceFormat = Literal["text", "pdf", "docx", "txt", "md"]
 
 
 class SummaryRequest(BaseModel):
-    """User-controlled inputs accepted by the summarization service."""
+    """User-controlled text inputs accepted by the summarization service."""
 
     text: str = Field(min_length=50, max_length=100_000)
     domain: DocumentDomain = "general_article"
     focus: str | None = Field(default=None, max_length=2_000)
+    mode: SummaryMode = "paragraph"
+    length: int = Field(default=3, ge=1, le=5)
+
+
+class DocumentMetadata(BaseModel):
+    """Non-sensitive source metadata returned to the caller."""
+
+    source_type: Literal["text", "file"]
+    filename: str | None = None
+    format: SourceFormat
+    pages: int | None = None
+    characters: int
+    warnings: list[str] = Field(default_factory=list)
 
 
 class SummaryResponse(BaseModel):
-    """Summary and reference-free runtime metadata."""
+    """Summary, controls, grounded keywords, and runtime metadata."""
 
     summary: str
     model_id: str
@@ -42,18 +67,26 @@ class SummaryResponse(BaseModel):
     routed_to_chunking: bool
     chunks: int
     policy_decision: str | None
+    mode: SummaryMode
+    length: int = Field(ge=1, le=5)
+    keywords: list[str]
+    document: DocumentMetadata
 
 
 class SummaryProvider(Protocol):
-    """Remote inference behavior required by the HTTP route."""
+    """Remote inference behavior required by the HTTP routes."""
 
-    def summarize(self, text: str, domain: str, focus: str | None) -> RemoteSummary: ...
+    def summarize(
+        self,
+        text: str,
+        domain: str,
+        focus: str | None,
+        mode: str = "paragraph",
+        length: int = 3,
+    ) -> RemoteSummary: ...
 
 
-@router.post("/summaries", response_model=SummaryResponse)
-def summarize_document(payload: SummaryRequest, request: Request) -> SummaryResponse:
-    """Generate a summary without exposing the Hugging Face token to the browser."""
-
+def _provider(request: Request) -> SummaryProvider:
     provider = cast(
         SummaryProvider | None,
         getattr(request.app.state, "summary_provider", None),
@@ -63,8 +96,19 @@ def summarize_document(payload: SummaryRequest, request: Request) -> SummaryResp
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Remote inference is not configured.",
         )
+    return provider
+
+
+def _remote_summary(
+    provider: SummaryProvider,
+    text: str,
+    domain: str,
+    focus: str | None,
+    mode: SummaryMode,
+    length: int,
+) -> RemoteSummary:
     try:
-        result = provider.summarize(payload.text, payload.domain, payload.focus)
+        return provider.summarize(text, domain, focus, mode, length)
     except RemoteInferenceUnavailable as error:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -75,4 +119,116 @@ def summarize_document(payload: SummaryRequest, request: Request) -> SummaryResp
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=str(error),
         ) from error
-    return SummaryResponse(**result.__dict__)
+
+
+def _response(
+    result: RemoteSummary,
+    text: str,
+    metadata: DocumentMetadata,
+    keyword_count: int,
+) -> SummaryResponse:
+    return SummaryResponse(
+        **result.__dict__,
+        keywords=list(extract_keywords(text, keyword_count)),
+        document=metadata,
+    )
+
+
+def _limits(settings: Settings) -> DocumentLimits:
+    return DocumentLimits(
+        max_upload_bytes=settings.document_max_upload_mib * 1024 * 1024,
+        max_pdf_pages=settings.document_max_pdf_pages,
+        max_extracted_characters=settings.document_max_extracted_characters,
+        max_docx_expanded_bytes=settings.document_max_docx_expanded_mib * 1024 * 1024,
+    )
+
+
+def _document_error(error: DocumentProcessingError) -> HTTPException:
+    return HTTPException(
+        status_code=error.status_code,
+        detail={"code": error.code, "message": error.message},
+    )
+
+
+@router.post("/summaries", response_model=SummaryResponse)
+def summarize_text(payload: SummaryRequest, request: Request) -> SummaryResponse:
+    """Summarize pasted text without retaining the source after the request."""
+
+    settings: Settings = request.app.state.settings
+    result = _remote_summary(
+        _provider(request),
+        payload.text,
+        payload.domain,
+        payload.focus,
+        payload.mode,
+        payload.length,
+    )
+    metadata = DocumentMetadata(
+        source_type="text",
+        format="text",
+        characters=len(payload.text),
+    )
+    return _response(result, payload.text, metadata, settings.document_keyword_count)
+
+
+@router.post("/summaries/file", response_model=SummaryResponse)
+async def summarize_file(
+    request: Request,
+    file: Annotated[UploadFile, File(description="PDF, DOCX, TXT, or Markdown document")],
+    domain: Annotated[DocumentDomain, Form()] = "general_article",
+    focus: Annotated[str | None, Form(max_length=2_000)] = None,
+    mode: Annotated[SummaryMode, Form()] = "paragraph",
+    length: Annotated[int, Form(ge=1, le=5)] = 3,
+) -> SummaryResponse:
+    """Extract and summarize an uploaded document without persistent storage."""
+
+    settings: Settings = request.app.state.settings
+    max_upload_bytes = settings.document_max_upload_mib * 1024 * 1024
+    try:
+        content = await file.read(max_upload_bytes + 1)
+        if len(content) > max_upload_bytes:
+            raise DocumentProcessingError(413, "upload_size_exceeded", "The upload is too large.")
+        with anyio.fail_after(settings.document_parse_timeout_seconds):
+            parsed: ParsedDocument = await anyio.to_thread.run_sync(
+                partial(
+                    parse_document,
+                    content,
+                    file.filename,
+                    file.content_type,
+                    _limits(settings),
+                ),
+                abandon_on_cancel=True,
+            )
+    except DocumentProcessingError as error:
+        raise _document_error(error) from error
+    except TimeoutError as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "code": "document_parse_timeout",
+                "message": "The document could not be parsed within the time limit.",
+            },
+        ) from error
+    finally:
+        await file.close()
+
+    result = await anyio.to_thread.run_sync(
+        partial(
+            _remote_summary,
+            _provider(request),
+            parsed.text,
+            domain,
+            focus,
+            mode,
+            length,
+        )
+    )
+    metadata = DocumentMetadata(
+        source_type="file",
+        filename=parsed.filename,
+        format=parsed.format,
+        pages=parsed.pages,
+        characters=parsed.characters,
+        warnings=list(parsed.warnings),
+    )
+    return _response(result, parsed.text, metadata, settings.document_keyword_count)

@@ -10,16 +10,25 @@ from summarizer_api.inference import (
     RemoteSummary,
 )
 from summarizer_api.main import create_app
-from summarizer_api.routes.summaries import SummaryRequest, summarize_document
+from summarizer_api.routes.summaries import SummaryRequest, summarize_text
 
 
 class FakeSummaryProvider:
     """Deterministic remote provider used by route tests."""
 
-    def summarize(self, text: str, domain: str, focus: str | None) -> RemoteSummary:
+    def summarize(
+        self,
+        text: str,
+        domain: str,
+        focus: str | None,
+        mode: str = "paragraph",
+        length: int = 3,
+    ) -> RemoteSummary:
         assert text.startswith("A sufficiently long")
         assert domain == "long_report"
         assert focus == "decisions"
+        assert mode == "bullet_points"
+        assert length == 2
         return RemoteSummary(
             summary="The report records the final decisions.",
             model_id="Qwen/Qwen3-4B-Instruct-2507",
@@ -28,6 +37,8 @@ class FakeSummaryProvider:
             routed_to_chunking=False,
             chunks=1,
             policy_decision="extended_limit",
+            mode=mode,
+            length=length,
         )
 
 
@@ -39,6 +50,7 @@ def _request(app_settings: Settings) -> Request:
 def test_summary_route_is_registered() -> None:
     app = create_app(Settings(app_env="test"))
     assert "/v1/summaries" in {route.path for route in app.routes}
+    assert "/v1/summaries/file" in {route.path for route in app.routes}
 
 
 def test_frontend_origin_is_registered_for_cors() -> None:
@@ -63,7 +75,7 @@ def test_summary_route_requires_remote_configuration() -> None:
     payload = SummaryRequest(text="A sufficiently long document for route validation." * 2)
 
     with pytest.raises(HTTPException) as error:
-        summarize_document(payload, request)
+        summarize_text(payload, request)
 
     assert error.value.status_code == 503
 
@@ -75,13 +87,19 @@ def test_summary_route_returns_remote_result() -> None:
         text="A sufficiently long report for route validation." * 2,
         domain="long_report",
         focus="decisions",
+        mode="bullet_points",
+        length=2,
     )
 
-    response = summarize_document(payload, request)
+    response = summarize_text(payload, request)
 
     assert response.summary == "The report records the final decisions."
     assert response.model_id == "Qwen/Qwen3-4B-Instruct-2507"
     assert response.chunks == 1
+    assert response.mode == "bullet_points"
+    assert response.length == 2
+    assert response.document.source_type == "text"
+    assert response.keywords
 
 
 def test_gradio_complete_event_is_parsed() -> None:
@@ -95,6 +113,16 @@ def test_gradio_complete_event_is_parsed() -> None:
 def test_gradio_invalid_json_is_a_remote_error() -> None:
     with pytest.raises(RemoteInferenceError, match="invalid JSON"):
         GradioSpaceClient._complete_payload("event: complete\ndata: not-json\n")
+
+
+def test_gradio_quota_error_is_retryable() -> None:
+    event = (
+        'event: error\ndata: {"title": "ZeroGPU quota exceeded", '
+        '"error": "You have exceeded your free ZeroGPU quota"}\n'
+    )
+
+    with pytest.raises(RemoteInferenceUnavailable, match="quota resets"):
+        GradioSpaceClient._complete_payload(event)
 
 
 def test_gradio_rejects_a_different_adapter() -> None:
@@ -113,6 +141,8 @@ def test_gradio_rejects_a_different_adapter() -> None:
             "chunks": 1,
             "policy_decision": "extended_limit",
             "adapter_sha256": "b" * 64,
+            "mode": "paragraph",
+            "length": 3,
         }
     ]
 
