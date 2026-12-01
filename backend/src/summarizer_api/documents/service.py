@@ -8,6 +8,7 @@ from summarizer_api.documents.models import (
     DocumentFormat,
     DocumentLimits,
     DocumentProcessingError,
+    ExtractionMethod,
     ParsedDocument,
 )
 from summarizer_api.documents.pdf import extract_pdf
@@ -68,8 +69,15 @@ def parse_document(
     document_format = _detect_format(safe_filename, content)
     pages: int | None = None
     warnings: tuple[str, ...] = ()
+    extraction_method: ExtractionMethod | None = None
+    ocr_pages: tuple[int, ...] = ()
     if document_format == "pdf":
-        text, pages, warnings = extract_pdf(content, limits.max_pdf_pages)
+        extraction = extract_pdf(content, limits.max_pdf_pages)
+        text = extraction.text
+        pages = extraction.pages
+        warnings = extraction.warnings
+        extraction_method = extraction.extraction_method
+        ocr_pages = extraction.ocr_pages
     elif document_format == "docx":
         text = extract_docx(content, limits.max_docx_expanded_bytes)
     else:
@@ -92,4 +100,6 @@ def parse_document(
         pages=pages,
         characters=len(text),
         warnings=warnings,
+        extraction_method=extraction_method,
+        ocr_pages=ocr_pages,
     )

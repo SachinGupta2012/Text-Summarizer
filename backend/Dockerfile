@@ -11,6 +11,10 @@ COPY --from=uv /uv /uvx /bin/
 
 WORKDIR /app
 
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends tesseract-ocr tesseract-ocr-eng \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY pyproject.toml uv.lock ./
 COPY backend/pyproject.toml backend/README.md backend/
 COPY ml/pyproject.toml ml/README.md ml/

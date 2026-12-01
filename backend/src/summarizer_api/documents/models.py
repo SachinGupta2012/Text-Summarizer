@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 DocumentFormat = Literal["pdf", "docx", "txt", "md"]
+ExtractionMethod = Literal["native", "mixed_ocr", "ocr"]
 
 
 @dataclass(frozen=True)
@@ -26,6 +27,8 @@ class ParsedDocument:
     pages: int | None
     characters: int
     warnings: tuple[str, ...] = ()
+    extraction_method: ExtractionMethod | None = None
+    ocr_pages: tuple[int, ...] = ()
 
 
 class DocumentProcessingError(ValueError):

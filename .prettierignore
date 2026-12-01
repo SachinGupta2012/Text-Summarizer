@@ -1,4 +1,6 @@
 .next
+frontend/.next
 node_modules
+.uv-cache
 pnpm-lock.yaml
 legacy

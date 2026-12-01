@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from threading import BoundedSemaphore
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -32,6 +32,17 @@ class RemoteSummary:
     policy_decision: str | None
     mode: str
     length: int
+    generated_words: int | None = None
+    target_word_minimum: int | None = None
+    target_word_maximum: int | None = None
+    length_status: str | None = None
+    repair_applied: bool | None = None
+    coverage_ratio: float | None = None
+    covered_chunks: int | None = None
+    total_chunks: int | None = None
+    quality_warnings: tuple[str, ...] = ()
+    runtime_seconds: float | None = None
+    stage_timings: dict[str, float] = field(default_factory=dict)
 
 
 class GradioSpaceClient:
@@ -77,7 +88,6 @@ class GradioSpaceClient:
     def summarize(
         self,
         text: str,
-        domain: str,
         focus: str | None,
         mode: str = "paragraph",
         length: int = 3,
@@ -87,23 +97,20 @@ class GradioSpaceClient:
                 "The inference service is busy. Retry after the current summary finishes."
             )
         try:
-            return self._summarize(text, domain, focus, mode, length)
+            return self._summarize(text, focus, mode, length)
         finally:
             self._request_slot.release()
 
     def _summarize(
         self,
         text: str,
-        domain: str,
         focus: str | None,
         mode: str,
         length: int,
     ) -> RemoteSummary:
         endpoint = quote(self.api_name, safe="")
         submit_url = f"{self.base_url}/gradio_api/call/{endpoint}"
-        request_body = json.dumps({"data": [text, domain, focus or "", mode, length]}).encode(
-            "utf-8"
-        )
+        request_body = json.dumps({"data": [text, focus or "", mode, length]}).encode("utf-8")
         submit = Request(
             submit_url,
             data=request_body,
@@ -150,6 +157,15 @@ class GradioSpaceClient:
                             "The inference Space has insufficient ZeroGPU quota. Retry after its "
                             "quota resets."
                         )
+                    if title == "ZeroGPU illegal duration" or (
+                        isinstance(message, str)
+                        and "GPU duration" in message
+                        and "maximum allowed" in message
+                    ):
+                        raise RemoteInferenceUnavailable(
+                            "The inference Space rejected the requested GPU duration. Deploy the "
+                            "free-tier duration-cap update and retry."
+                        )
                 raise RemoteInferenceError("The inference Space failed while generating a summary.")
         raise RemoteInferenceError("The inference Space returned no completed result.")
 
@@ -176,6 +192,86 @@ class GradioSpaceClient:
             raise RemoteInferenceError("The inference Space returned invalid output controls.")
         if not 1 <= length <= 5:
             raise RemoteInferenceError("The inference Space returned an invalid summary length.")
+        generated_words = value.get("generated_words")
+        target_word_minimum = value.get("target_word_minimum")
+        target_word_maximum = value.get("target_word_maximum")
+        word_metadata = (generated_words, target_word_minimum, target_word_maximum)
+        if any(item is not None and type(item) is not int for item in word_metadata):
+            raise RemoteInferenceError("The inference Space returned invalid word metadata.")
+        if generated_words is not None and generated_words < 1:
+            raise RemoteInferenceError(
+                "The inference Space returned an invalid generated word count."
+            )
+        if (target_word_minimum is None) != (target_word_maximum is None):
+            raise RemoteInferenceError("The inference Space returned an incomplete word target.")
+        if (
+            target_word_minimum is not None
+            and target_word_maximum is not None
+            and (target_word_minimum < 1 or target_word_maximum < target_word_minimum)
+        ):
+            raise RemoteInferenceError("The inference Space returned an invalid word target.")
+        length_status = value.get("length_status")
+        repair_applied = value.get("repair_applied")
+        coverage_ratio = value.get("coverage_ratio")
+        covered_chunks = value.get("covered_chunks")
+        total_chunks = value.get("total_chunks")
+        quality_warnings = value.get("quality_warnings")
+        runtime_seconds = value.get("runtime_seconds")
+        stage_timings = value.get("stage_timings")
+        quality_values = (
+            length_status,
+            repair_applied,
+            coverage_ratio,
+            covered_chunks,
+            total_chunks,
+            quality_warnings,
+        )
+        quality_present = [item is not None for item in quality_values]
+        if any(quality_present) and not all(quality_present):
+            raise RemoteInferenceError("The inference Space returned incomplete quality metadata.")
+        if all(quality_present):
+            if length_status not in {"within_target", "under_target", "over_target"}:
+                raise RemoteInferenceError("The inference Space returned an invalid length status.")
+            if type(repair_applied) is not bool:
+                raise RemoteInferenceError("The inference Space returned an invalid repair status.")
+            if (
+                isinstance(coverage_ratio, bool)
+                or not isinstance(coverage_ratio, (int, float))
+                or not 0 <= float(coverage_ratio) <= 1
+            ):
+                raise RemoteInferenceError(
+                    "The inference Space returned invalid coverage metadata."
+                )
+            if (
+                type(covered_chunks) is not int
+                or type(total_chunks) is not int
+                or covered_chunks < 0
+                or total_chunks < 1
+                or covered_chunks > total_chunks
+                or total_chunks != value["chunks"]
+            ):
+                raise RemoteInferenceError("The inference Space returned invalid chunk coverage.")
+            if not isinstance(quality_warnings, list) or not all(
+                isinstance(item, str) for item in quality_warnings
+            ):
+                raise RemoteInferenceError("The inference Space returned invalid quality warnings.")
+        if runtime_seconds is not None and (
+            isinstance(runtime_seconds, bool)
+            or not isinstance(runtime_seconds, (int, float))
+            or runtime_seconds < 0
+        ):
+            raise RemoteInferenceError("The inference Space returned an invalid runtime.")
+        if stage_timings is not None and (
+            not isinstance(stage_timings, dict)
+            or not all(
+                isinstance(name, str)
+                and not isinstance(seconds, bool)
+                and isinstance(seconds, (int, float))
+                and seconds >= 0
+                for name, seconds in stage_timings.items()
+            )
+        ):
+            raise RemoteInferenceError("The inference Space returned invalid stage timings.")
         adapter_sha256 = value.get("adapter_sha256")
         if not isinstance(adapter_sha256, str):
             raise RemoteInferenceError("The inference Space returned no adapter identity.")
@@ -198,4 +294,17 @@ class GradioSpaceClient:
             policy_decision=policy,
             mode=mode,
             length=length,
+            generated_words=generated_words,
+            target_word_minimum=target_word_minimum,
+            target_word_maximum=target_word_maximum,
+            length_status=length_status,
+            repair_applied=repair_applied,
+            coverage_ratio=(float(coverage_ratio) if coverage_ratio is not None else None),
+            covered_chunks=covered_chunks,
+            total_chunks=total_chunks,
+            quality_warnings=tuple(quality_warnings or ()),
+            runtime_seconds=(float(runtime_seconds) if runtime_seconds is not None else None),
+            stage_timings={
+                str(name): float(seconds) for name, seconds in (stage_timings or {}).items()
+            },
         )
