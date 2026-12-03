@@ -14,7 +14,7 @@ from typing import Any
 
 import torch
 from datasets import load_from_disk
-from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
+from peft import LoraConfig, PeftModel, get_peft_model, prepare_model_for_kbit_training
 from summarizer_ml.fine_tuning import (
     Phase6Config,
     Phase6RunMode,
@@ -27,8 +27,10 @@ from transformers import (
     AutoTokenizer,
     BitsAndBytesConfig,
     DataCollatorForSeq2Seq,
-    EarlyStoppingCallback,
     Trainer,
+    TrainerCallback,
+    TrainerControl,
+    TrainerState,
     TrainingArguments,
 )
 from transformers.trainer_utils import get_last_checkpoint
@@ -41,7 +43,40 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--train-cache", type=Path, required=True)
     parser.add_argument("--validation-cache", type=Path, required=True)
     parser.add_argument("--output-directory", type=Path, required=True)
+    parser.add_argument("--initial-adapter", type=Path)
     return parser.parse_args()
+
+
+class EvalLossEarlyStoppingCallback(TrainerCallback):
+    """Stop on stagnant evaluation loss without reloading the best model onto GPU."""
+
+    def __init__(self, patience: int = 2, threshold: float = 0.0) -> None:
+        self.patience = patience
+        self.threshold = threshold
+        self.best_loss: float | None = None
+        self.stale_evaluations = 0
+
+    def on_evaluate(
+        self,
+        args: TrainingArguments,
+        state: TrainerState,
+        control: TrainerControl,
+        metrics: dict[str, float] | None = None,
+        **kwargs: object,
+    ) -> TrainerControl:
+        del args, state, kwargs
+        loss = None if metrics is None else metrics.get("eval_loss")
+        if loss is None or not math.isfinite(float(loss)):
+            return control
+        current = float(loss)
+        if self.best_loss is None or current < self.best_loss - self.threshold:
+            self.best_loss = current
+            self.stale_evaluations = 0
+        else:
+            self.stale_evaluations += 1
+            if self.stale_evaluations >= self.patience:
+                control.should_training_stop = True
+        return control
 
 
 def sha256(path: Path) -> str:
@@ -133,7 +168,26 @@ def main() -> None:
     output_directory = arguments.output_directory
     report_path = output_directory / "training-report.json"
     completed_path = output_directory / "COMPLETED"
+    initial_adapter = arguments.initial_adapter
+    initial_adapter_hash: str | None = None
+    if initial_adapter is not None:
+        adapter_config_path = initial_adapter / "adapter_config.json"
+        adapter_weights_path = initial_adapter / "adapter_model.safetensors"
+        if not adapter_config_path.is_file() or not adapter_weights_path.is_file():
+            raise FileNotFoundError(
+                "Initial adapter must contain adapter_config.json and adapter_model.safetensors."
+            )
+        initial_adapter_hash = sha256(adapter_weights_path)
+    run_identity = {
+        "config_sha256": sha256(arguments.config),
+        "selection_manifest_sha256": sha256(arguments.selection_manifest),
+        "initial_adapter_sha256": initial_adapter_hash,
+    }
     if report_path.is_file() and completed_path.is_file():
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        mismatches = [key for key, expected in run_identity.items() if report.get(key) != expected]
+        if mismatches:
+            raise RuntimeError(f"Completed training run used different inputs: {mismatches}")
         print(f"Phase 6 {mode.value} run is already complete: {report_path}", flush=True)
         return
 
@@ -143,6 +197,13 @@ def main() -> None:
     max_steps = mode_steps(mode, selection, config, world_size)
     interval = interval_steps(mode, config)
     output_directory.mkdir(parents=True, exist_ok=True)
+    run_identity_path = output_directory / "run-input.json"
+    if run_identity_path.is_file():
+        existing_identity = json.loads(run_identity_path.read_text(encoding="utf-8"))
+        if existing_identity != run_identity:
+            raise RuntimeError("Incomplete training run used different inputs or initial adapter.")
+    else:
+        atomic_json(run_identity_path, run_identity)
     checkpoint_directory = output_directory / "checkpoints"
     checkpoint_directory.mkdir(parents=True, exist_ok=True)
 
@@ -178,15 +239,18 @@ def main() -> None:
         use_gradient_checkpointing=True,
         gradient_checkpointing_kwargs={"use_reentrant": False},
     )
-    adapter_config = LoraConfig(
-        r=config.lora_rank,
-        lora_alpha=config.lora_alpha,
-        lora_dropout=config.lora_dropout,
-        target_modules=config.lora_target_modules,
-        bias="none",
-        task_type="CAUSAL_LM",
-    )
-    model = get_peft_model(model, adapter_config)
+    if initial_adapter is not None:
+        model = PeftModel.from_pretrained(model, initial_adapter, is_trainable=True)
+    else:
+        adapter_config = LoraConfig(
+            r=config.lora_rank,
+            lora_alpha=config.lora_alpha,
+            lora_dropout=config.lora_dropout,
+            target_modules=config.lora_target_modules,
+            bias="none",
+            task_type="CAUSAL_LM",
+        )
+        model = get_peft_model(model, adapter_config)
     trainable_parameters = sum(
         parameter.numel() for parameter in model.parameters() if parameter.requires_grad
     )
@@ -250,7 +314,7 @@ def main() -> None:
     )
     callbacks = []
     if mode in {Phase6RunMode.PILOT, Phase6RunMode.FULL}:
-        callbacks.append(EarlyStoppingCallback(early_stopping_patience=2))
+        callbacks.append(EvalLossEarlyStoppingCallback(patience=2))
     trainer = Trainer(
         model=model,
         args=training_arguments,
@@ -295,8 +359,10 @@ def main() -> None:
             "run_mode": mode.value,
             "model_id": config.model_id,
             "model_revision": model_revision,
-            "config_sha256": sha256(arguments.config),
-            "selection_manifest_sha256": sha256(arguments.selection_manifest),
+            "initial_adapter": str(initial_adapter) if initial_adapter is not None else None,
+            "initial_adapter_sha256": initial_adapter_hash,
+            "config_sha256": run_identity["config_sha256"],
+            "selection_manifest_sha256": run_identity["selection_manifest_sha256"],
             "train_records": selection.train_records,
             "validation_records": selection.validation_records,
             "world_size": world_size,
