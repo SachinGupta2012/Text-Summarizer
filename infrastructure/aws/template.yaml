@@ -29,7 +29,6 @@ Resources:
       Timeout: 360
       EphemeralStorage:
         Size: 1024
-      ReservedConcurrentExecutions: 2
       Environment:
         Variables:
           APP_ENV: production

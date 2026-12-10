@@ -31,6 +31,18 @@ jobs:
       - name: Build Lambda image
         run: sam build --template-file infrastructure/aws/template.yaml
 
+      - name: Remove failed initial stack
+        run: |
+          STACK_STATUS=$(aws cloudformation describe-stacks \
+            --stack-name docusense-production \
+            --query 'Stacks[0].StackStatus' \
+            --output text 2>/dev/null || true)
+          if [ "$STACK_STATUS" = "ROLLBACK_COMPLETE" ]; then
+            aws cloudformation delete-stack --stack-name docusense-production
+            aws cloudformation wait stack-delete-complete \
+              --stack-name docusense-production
+          fi
+
       - name: Deploy production stack
         run: >-
           sam deploy
