@@ -2,7 +2,7 @@
 
 from summarizer_ml.corrective_training.cases import frozen_acceptance_cases
 from summarizer_ml.corrective_training.dataset import prepare_corrective_selection
-from summarizer_ml.corrective_training.evaluation import evaluate_bindings
+from summarizer_ml.corrective_training.evaluation import evaluate_bindings, length_passed
 from summarizer_ml.corrective_training.models import (
     BindingEvaluation,
     CorrectiveExample,
@@ -27,5 +27,6 @@ __all__ = [
     "evaluate_bindings",
     "frozen_acceptance_cases",
     "generate_corrective_examples",
+    "length_passed",
     "prepare_corrective_selection",
 ]

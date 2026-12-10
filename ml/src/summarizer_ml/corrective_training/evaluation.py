@@ -1,8 +1,10 @@
 """Deterministic entity-binding and numeric-fidelity acceptance metrics."""
 
+import math
 import re
 
 from summarizer_ml.corrective_training.models import BindingEvaluation, CorrectiveExample
+from summarizer_ml.corrective_training.prompts import WORD_TARGETS
 
 _NUMBER = re.compile(r"(?<!\w)\d+(?:[.,]\d+)?%?(?!\w)")
 
@@ -11,15 +13,25 @@ def _numbers(text: str) -> set[str]:
     return {value.replace(",", ".").removesuffix("%") for value in _NUMBER.findall(text)}
 
 
+def length_passed(length: int, words: int) -> bool:
+    """Apply bounded generation tolerance around a requested word-count band."""
+
+    exact_minimum, exact_maximum = WORD_TARGETS[length]
+    minimum = math.ceil(exact_minimum * 0.85)
+    maximum = math.floor(exact_maximum * 1.10)
+    return minimum <= words <= maximum
+
+
 def evaluate_bindings(example: CorrectiveExample, prediction: str) -> BindingEvaluation:
     """Require each entity and its reference values to co-occur in a local sentence or bullet."""
 
     segments = [
         value.strip() for value in re.split(r"(?<=[.!?])\s+|\n+", prediction) if value.strip()
     ]
-    active_entities: list[str | None] = []
+    active_entities_before: list[str | None] = []
     active_entity: str | None = None
     for segment in segments:
+        active_entities_before.append(active_entity)
         mentioned = [
             binding.entity
             for binding in example.bindings
@@ -29,7 +41,6 @@ def evaluate_bindings(example: CorrectiveExample, prediction: str) -> BindingEva
             active_entity = mentioned[0]
         elif len(mentioned) > 1:
             active_entity = None
-        active_entities.append(active_entity)
 
     matched = 0
     for binding in example.bindings:
@@ -38,7 +49,7 @@ def evaluate_bindings(example: CorrectiveExample, prediction: str) -> BindingEva
                 expected.casefold() in segment.casefold()
                 and (
                     binding.entity.casefold() in segment.casefold()
-                    or active_entities[index] == binding.entity
+                    or active_entities_before[index] == binding.entity
                 )
                 for index, segment in enumerate(segments)
             )

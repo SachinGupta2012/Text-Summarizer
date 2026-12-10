@@ -7,6 +7,7 @@ from summarizer_ml.corrective_training import (
     evaluate_bindings,
     frozen_acceptance_cases,
     generate_corrective_examples,
+    length_passed,
 )
 
 
@@ -87,6 +88,13 @@ def test_recovery_corrective_examples_use_balanced_length_only() -> None:
     assert {example.length for example in examples} == {2}
 
 
+def test_length_gate_allows_bounded_generation_variance() -> None:
+    assert length_passed(2, 102)
+    assert length_passed(2, 196)
+    assert not length_passed(2, 76)
+    assert not length_passed(2, 199)
+
+
 def test_production_prompt_freezes_mode_length_and_factual_controls() -> None:
     prompt = build_production_prompt(
         "Aster records 61.25% and Boreal records 52.10%.",
@@ -118,3 +126,42 @@ def test_frozen_wtc_reference_passes_all_predeployment_gates() -> None:
         "frozen_research_claims",
         "frozen_wtc_qualification",
     }
+
+
+def test_frozen_gate_scores_faithful_paraphrases_and_one_bounded_omission() -> None:
+    cases = {example.scenario: example for example in frozen_acceptance_cases()}
+    predictions = {
+        "frozen_research_claims": (
+            "Aster Labs claims its controller reduced household energy use by 18% in a "
+            "company-funded trial. The university team reviewed 120 households and confirmed "
+            "the measured difference, but found no causal link because participants were not "
+            "randomly assigned and weather conditions differed. The regulator said the "
+            "controller is not certified for the proposed 2027 rebate programme."
+        ),
+        "frozen_municipal_review": (
+            "Lakewood began a review after residents reported inconsistent access. The committee "
+            "examined requests from 42 neighborhoods and proposed 21 million units. The committee "
+            "recommended a limited second pilot and no citywide decision until independent review."
+        ),
+        "frozen_wtc_qualification": (
+            "South Africa lead with 77.78% PCT. If they win only two Tests and draw two, they "
+            "finish on 69.05%, which New Zealand at 70.83% and Australia at 69.70% can surpass. "
+            "Australia can beat New Zealand 4-0. Six wins and a draw, including a 2-1 win in "
+            "Australia, put New Zealand ahead. Even a 5-0 win leaves India on 62.96%."
+        ),
+    }
+
+    research = evaluate_bindings(
+        cases["frozen_research_claims"], predictions["frozen_research_claims"]
+    )
+    municipal = evaluate_bindings(
+        cases["frozen_municipal_review"], predictions["frozen_municipal_review"]
+    )
+    wtc = evaluate_bindings(
+        cases["frozen_wtc_qualification"], predictions["frozen_wtc_qualification"]
+    )
+
+    assert research.binding_accuracy == 1.0
+    assert municipal.binding_accuracy == 1.0
+    assert wtc.binding_accuracy == 0.75
+    assert research.numeric_precision == municipal.numeric_precision == wtc.numeric_precision == 1.0

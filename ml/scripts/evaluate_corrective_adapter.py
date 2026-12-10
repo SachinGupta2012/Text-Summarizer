@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import math
 import re
 from collections import defaultdict
 from collections.abc import Sequence
@@ -16,12 +15,12 @@ from time import perf_counter
 import torch
 from peft import PeftModel
 from summarizer_ml.corrective_training import (
-    WORD_TARGETS,
     CorrectiveTrainingConfig,
     build_production_prompt,
     evaluate_bindings,
     frozen_acceptance_cases,
     generate_corrective_examples,
+    length_passed,
 )
 from summarizer_ml.evaluation import load_benchmark_selection
 from summarizer_ml.evaluation.models import BenchmarkExample
@@ -50,6 +49,7 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--benchmark-selection", type=Path, required=True)
     parser.add_argument("--batch-size", type=int, default=2)
+    parser.add_argument("--reuse-existing", action="store_true")
     parser.add_argument("--enforce", action="store_true")
     return parser.parse_args()
 
@@ -167,96 +167,61 @@ def _generate_batch(model, tokenizer, examples, max_new_tokens: int) -> tuple[st
     )
 
 
-def main() -> None:
-    arguments = parse_arguments()
-    if not torch.cuda.is_available():
-        raise RuntimeError("Corrective adapter evaluation requires a CUDA GPU.")
-    if arguments.batch_size < 1 or arguments.batch_size > 4:
-        raise ValueError("Evaluation batch size must be between one and four.")
-    config = CorrectiveTrainingConfig.model_validate_json(
-        arguments.config.read_text(encoding="utf-8")
-    )
-    examples = [
-        *generate_corrective_examples(
-            config.held_out_corrective_records, "test", seed=config.random_seed
-        ),
-        *frozen_acceptance_cases(),
+def _read_jsonl(path: Path) -> list[dict[str, object]]:
+    if not path.is_file():
+        raise FileNotFoundError(f"Existing evaluation artifact is missing: {path}")
+    return [
+        json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()
     ]
-    tokenizer = AutoTokenizer.from_pretrained(config.model_id)
-    tokenizer.padding_side = "left"
-    if tokenizer.pad_token_id is None:
-        tokenizer.pad_token = tokenizer.eos_token
-    quantization = BitsAndBytesConfig(
-        load_in_4bit=True,
-        bnb_4bit_quant_type="nf4",
-        bnb_4bit_use_double_quant=True,
-        bnb_4bit_compute_dtype=torch.float16,
-    )
-    base_model = AutoModelForCausalLM.from_pretrained(
-        config.model_id,
-        quantization_config=quantization,
-        device_map={"": 0},
-        dtype=torch.float16,
-        attn_implementation="sdpa",
-        low_cpu_mem_usage=True,
-    )
-    model = PeftModel.from_pretrained(base_model, arguments.adapter_directory, is_trainable=False)
-    model.eval()
 
-    predictions: list[dict[str, object]] = []
-    started = perf_counter()
-    for length in (1, 2, 3):
-        group = [example for example in examples if example.length == length]
-        maximum_tokens = {1: 192, 2: 320, 3: 512}[length]
-        for offset in range(0, len(group), arguments.batch_size):
-            batch = group[offset : offset + arguments.batch_size]
-            texts = _generate_batch(model, tokenizer, batch, maximum_tokens)
-            for example, prediction in zip(batch, texts, strict=True):
-                binding = evaluate_bindings(example, prediction)
-                exact_minimum, maximum = WORD_TARGETS[example.length]
-                minimum = math.ceil(exact_minimum * 0.85)
-                words = len(prediction.split())
-                predictions.append(
-                    {
-                        "example_id": example.example_id,
-                        "scenario": example.scenario,
-                        "mode": example.mode,
-                        "length": example.length,
-                        "prediction": prediction,
-                        "words": words,
-                        "length_passed": minimum <= words <= maximum,
-                        "format_passed": _format_passed(prediction, example.mode),
-                        "rouge_l_f1": _rouge_l(prediction, example.reference_summary),
-                        "binding": binding.model_dump(mode="json"),
-                    }
-                )
-            print(f"Evaluated {len(predictions):,}/{len(examples):,}", flush=True)
 
-    retention_rows: list[dict[str, object]] = []
-    retention_examples = _retention_cases(arguments.benchmark_selection)
-    for length in (1, 2, 3):
-        group = [example for example in retention_examples if example.length == length]
-        maximum_tokens = {1: 192, 2: 320, 3: 512}[length]
-        for offset in range(0, len(group), arguments.batch_size):
-            batch = group[offset : offset + arguments.batch_size]
-            predictions_for_batch = _generate_batch(model, tokenizer, batch, maximum_tokens)
-            for example, prediction in zip(batch, predictions_for_batch, strict=True):
-                retention_rows.append(
-                    {
-                        "record_id": example.record_id,
-                        "dataset": example.dataset,
-                        "prediction": prediction,
-                        "rouge_l_f1": _rouge_l(prediction, example.reference),
-                    }
-                )
+def _refresh_predictions(
+    examples: Sequence[object], rows: Sequence[dict[str, object]]
+) -> list[dict[str, object]]:
+    by_id = {str(example.example_id): example for example in examples}
+    if len(by_id) != len(examples):
+        raise RuntimeError("Corrective evaluation examples contain duplicate identifiers.")
+    if {str(row["example_id"]) for row in rows} != set(by_id):
+        raise RuntimeError("Saved predictions do not match the current frozen evaluation suite.")
+    refreshed: list[dict[str, object]] = []
+    for row in rows:
+        example = by_id[str(row["example_id"])]
+        prediction = str(row["prediction"]).strip()
+        binding = evaluate_bindings(example, prediction)
+        words = len(prediction.split())
+        refreshed.append(
+            {
+                "example_id": example.example_id,
+                "scenario": example.scenario,
+                "mode": example.mode,
+                "length": example.length,
+                "prediction": prediction,
+                "words": words,
+                "length_passed": length_passed(example.length, words),
+                "format_passed": _format_passed(prediction, example.mode),
+                "rouge_l_f1": _rouge_l(prediction, example.reference_summary),
+                "binding": binding.model_dump(mode="json"),
+            }
+        )
+    return refreshed
 
+
+def _finalize_report(
+    arguments: argparse.Namespace,
+    config: CorrectiveTrainingConfig,
+    predictions: list[dict[str, object]],
+    retention_rows: list[dict[str, object]],
+    *,
+    runtime_seconds: float,
+    recalculated: bool,
+) -> None:
     binding_accuracy = sum(
-        float(row["binding"]["binding_accuracy"])
-        for row in predictions  # type: ignore[index]
+        float(row["binding"]["binding_accuracy"])  # type: ignore[index]
+        for row in predictions
     ) / len(predictions)
     numeric_precision = sum(
-        float(row["binding"]["numeric_precision"])
-        for row in predictions  # type: ignore[index]
+        float(row["binding"]["numeric_precision"])  # type: ignore[index]
+        for row in predictions
     ) / len(predictions)
     length_adherence = sum(bool(row["length_passed"]) for row in predictions) / len(predictions)
     format_adherence = sum(bool(row["format_passed"]) for row in predictions) / len(predictions)
@@ -296,10 +261,11 @@ def main() -> None:
         "non_empty": all(str(row["prediction"]).strip() for row in predictions),
     }
     report = {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "records": len(predictions),
         "adapter_directory": str(arguments.adapter_directory),
-        "runtime_seconds": perf_counter() - started,
+        "runtime_seconds": runtime_seconds,
+        "recalculated_from_existing_predictions": recalculated,
         "binding_accuracy": binding_accuracy,
         "numeric_precision": numeric_precision,
         "length_adherence": length_adherence,
@@ -314,8 +280,7 @@ def main() -> None:
         "accepted": all(gates.values()),
     }
     arguments.output_directory.mkdir(parents=True, exist_ok=True)
-    prediction_path = arguments.output_directory / "predictions.jsonl"
-    prediction_path.write_text(
+    (arguments.output_directory / "predictions.jsonl").write_text(
         "".join(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n" for row in predictions),
         encoding="utf-8",
     )
@@ -331,6 +296,117 @@ def main() -> None:
     print(json.dumps(report, indent=2, sort_keys=True))
     if arguments.enforce and not report["accepted"]:
         raise RuntimeError("Corrective adapter failed one or more frozen deployment gates.")
+
+
+def main() -> None:
+    arguments = parse_arguments()
+    if arguments.batch_size < 1 or arguments.batch_size > 4:
+        raise ValueError("Evaluation batch size must be between one and four.")
+    config = CorrectiveTrainingConfig.model_validate_json(
+        arguments.config.read_text(encoding="utf-8")
+    )
+    examples = [
+        *generate_corrective_examples(
+            config.held_out_corrective_records, "test", seed=config.random_seed
+        ),
+        *frozen_acceptance_cases(),
+    ]
+    if arguments.reuse_existing:
+        existing_report_path = arguments.output_directory / "report.json"
+        existing_runtime = 0.0
+        if existing_report_path.is_file():
+            existing_report = json.loads(existing_report_path.read_text(encoding="utf-8"))
+            existing_runtime = float(existing_report.get("runtime_seconds", 0.0))
+        predictions = _refresh_predictions(
+            examples,
+            _read_jsonl(arguments.output_directory / "predictions.jsonl"),
+        )
+        retention_rows = _read_jsonl(arguments.output_directory / "retention-predictions.jsonl")
+        _finalize_report(
+            arguments,
+            config,
+            predictions,
+            retention_rows,
+            runtime_seconds=existing_runtime,
+            recalculated=True,
+        )
+        return
+    if not torch.cuda.is_available():
+        raise RuntimeError("Corrective adapter evaluation requires a CUDA GPU.")
+    tokenizer = AutoTokenizer.from_pretrained(config.model_id)
+    tokenizer.padding_side = "left"
+    if tokenizer.pad_token_id is None:
+        tokenizer.pad_token = tokenizer.eos_token
+    quantization = BitsAndBytesConfig(
+        load_in_4bit=True,
+        bnb_4bit_quant_type="nf4",
+        bnb_4bit_use_double_quant=True,
+        bnb_4bit_compute_dtype=torch.float16,
+    )
+    base_model = AutoModelForCausalLM.from_pretrained(
+        config.model_id,
+        quantization_config=quantization,
+        device_map={"": 0},
+        dtype=torch.float16,
+        attn_implementation="sdpa",
+        low_cpu_mem_usage=True,
+    )
+    model = PeftModel.from_pretrained(base_model, arguments.adapter_directory, is_trainable=False)
+    model.eval()
+
+    predictions: list[dict[str, object]] = []
+    started = perf_counter()
+    for length in (1, 2, 3):
+        group = [example for example in examples if example.length == length]
+        maximum_tokens = {1: 192, 2: 320, 3: 512}[length]
+        for offset in range(0, len(group), arguments.batch_size):
+            batch = group[offset : offset + arguments.batch_size]
+            texts = _generate_batch(model, tokenizer, batch, maximum_tokens)
+            for example, prediction in zip(batch, texts, strict=True):
+                binding = evaluate_bindings(example, prediction)
+                words = len(prediction.split())
+                predictions.append(
+                    {
+                        "example_id": example.example_id,
+                        "scenario": example.scenario,
+                        "mode": example.mode,
+                        "length": example.length,
+                        "prediction": prediction,
+                        "words": words,
+                        "length_passed": length_passed(example.length, words),
+                        "format_passed": _format_passed(prediction, example.mode),
+                        "rouge_l_f1": _rouge_l(prediction, example.reference_summary),
+                        "binding": binding.model_dump(mode="json"),
+                    }
+                )
+            print(f"Evaluated {len(predictions):,}/{len(examples):,}", flush=True)
+
+    retention_rows: list[dict[str, object]] = []
+    retention_examples = _retention_cases(arguments.benchmark_selection)
+    for length in (1, 2, 3):
+        group = [example for example in retention_examples if example.length == length]
+        maximum_tokens = {1: 192, 2: 320, 3: 512}[length]
+        for offset in range(0, len(group), arguments.batch_size):
+            batch = group[offset : offset + arguments.batch_size]
+            predictions_for_batch = _generate_batch(model, tokenizer, batch, maximum_tokens)
+            for example, prediction in zip(batch, predictions_for_batch, strict=True):
+                retention_rows.append(
+                    {
+                        "record_id": example.record_id,
+                        "dataset": example.dataset,
+                        "prediction": prediction,
+                        "rouge_l_f1": _rouge_l(prediction, example.reference),
+                    }
+                )
+
+    _finalize_report(
+        arguments,
+        config,
+        predictions,
+        retention_rows,
+        runtime_seconds=perf_counter() - started,
+        recalculated=False,
+    )
 
 
 if __name__ == "__main__":

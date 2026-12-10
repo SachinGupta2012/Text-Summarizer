@@ -53,11 +53,11 @@ recommended a limited second pilot, publication of anonymized measurements, and 
 procurement decision until independent review was complete."""
 
 MUNICIPAL_REFERENCE = (
-    "Lakewood reviewed its digital-services programme after residents reported uneven access and "
-    "examined requests across 42 neighborhoods. Lakewood's committee proposed 21 million units for "
-    "improvements and identified online portals and staff training as priorities, but stressed "
-    "that the existing records did not prove either intervention independently caused better "
-    "outcomes. During a six-month pilot, local teams gathered weekly observations. Portal "
+    "Lakewood's committee reviewed its digital-services programme after residents reported uneven "
+    "access and examined requests across 42 neighborhoods. The committee proposed 21 million "
+    "units for improvements and identified online portals and staff training as priorities, but "
+    "stressed that the existing records did not prove either intervention independently caused "
+    "better outcomes. During a six-month pilot, local teams gathered weekly observations. Portal "
     "completion improved in the North neighborhood, while two comparison areas showed no "
     "statistically reliable change. Because staffing also increased temporarily, the committee "
     "could not separate the portal's effect from the staffing change. It further warned that a "
@@ -95,9 +95,9 @@ that certification will follow."""
 
 RESEARCH_REFERENCE = (
     "Aster Labs says its controller reduced household energy use by 18% in a company-funded "
-    "trial. A university team confirmed the measured difference across 120 households but did "
-    "not establish a causal link because the trial lacked random assignment and experienced "
-    "different weather conditions. The regulator has not certified the controller for the "
+    "trial. A university team confirmed the measured difference across 120 households but found "
+    "no causal link because the trial lacked random assignment and experienced different weather "
+    "conditions. The regulator said the controller is not certified for the "
     "proposed 2027 rebate programme. Aster may submit a randomized follow-up study, but the "
     "regulator has not promised certification. The reported 18% difference is therefore an "
     "observed association from Aster's trial, not an independently proven causal effect."
@@ -149,7 +149,7 @@ def frozen_acceptance_cases() -> tuple[CorrectiveExample, ...]:
             source=MUNICIPAL_SOURCE,
             reference_summary=MUNICIPAL_REFERENCE,
             bindings=(
-                EntityBinding(entity="Lakewood", values=("42 neighborhoods", "21 million")),
+                EntityBinding(entity="committee", values=("42 neighborhoods", "21 million")),
                 EntityBinding(entity="committee", values=("second pilot", "independent review")),
             ),
         ),
@@ -179,9 +179,9 @@ def frozen_acceptance_cases() -> tuple[CorrectiveExample, ...]:
                 EntityBinding(entity="Aster Labs", values=("18%", "company-funded")),
                 EntityBinding(
                     entity="university team",
-                    values=("120 households", "did not establish a causal link"),
+                    values=("120 households", "no causal link"),
                 ),
-                EntityBinding(entity="regulator", values=("has not certified", "2027")),
+                EntityBinding(entity="regulator", values=("not certified", "2027")),
             ),
         ),
         CorrectiveExample(
