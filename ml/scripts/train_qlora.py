@@ -88,9 +88,16 @@ def sha256(path: Path) -> str:
 
 
 def atomic_json(path: Path, value: object) -> None:
-    temporary = path.with_name(f"{path.name}.tmp")
-    temporary.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    temporary.replace(path)
+    rank = os.environ.get("RANK", "0")
+    temporary = path.with_name(f"{path.name}.{os.getpid()}.{rank}.tmp")
+    try:
+        temporary.write_text(
+            json.dumps(value, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def finite_losses(history: list[dict[str, Any]]) -> bool:
