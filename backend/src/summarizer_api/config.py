@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     hf_space_api_name: str = "summarize"
     hf_space_timeout_seconds: float = 300
     hf_expected_adapter_sha256: str | None = Field(
-        default="a8ed6b85c522b5d5edacf4ad04d7d19ccfc78092c385745d53ba4013f460299b",
+        default="652a7f78e55a8a4741bd1ad6e2310bcd4cb174d299b15f372d7ec84381f13b1b",
         pattern=r"^[0-9a-f]{64}$",
     )
     document_max_upload_mib: int = Field(default=10, ge=1, le=50)

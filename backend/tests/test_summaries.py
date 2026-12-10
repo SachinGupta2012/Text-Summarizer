@@ -77,6 +77,15 @@ def test_empty_remote_environment_values_are_unset() -> None:
     assert settings.hf_expected_adapter_sha256 is None
 
 
+def test_default_adapter_identity_is_recovery_v2() -> None:
+    settings = Settings(app_env="test")
+
+    assert (
+        settings.hf_expected_adapter_sha256
+        == "652a7f78e55a8a4741bd1ad6e2310bcd4cb174d299b15f372d7ec84381f13b1b"
+    )
+
+
 def test_summary_route_requires_remote_configuration() -> None:
     request = _request(
         Settings(
