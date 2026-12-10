@@ -43,8 +43,48 @@ def test_binding_gate_detects_entity_swap_and_unsupported_number() -> None:
     evaluation = evaluate_bindings(example, corrupted)
 
     assert evaluation.binding_accuracy < 1.0
-    assert "999.99%" in evaluation.unsupported_numbers
+    assert "999.99" in evaluation.unsupported_numbers
     assert evaluation.numeric_precision < 1.0
+
+
+def test_binding_gate_tracks_entity_across_follow_up_sentences() -> None:
+    example = generate_corrective_examples(1, "test", seed=92)[0]
+    first = example.bindings[0]
+    prediction = (
+        f"{first.entity} currently records {first.values[0]}. "
+        f"Its projected result is {first.values[1]}."
+    )
+
+    evaluation = evaluate_bindings(example, prediction)
+
+    assert evaluation.matched_bindings == 1
+    assert evaluation.numeric_precision == 1.0
+
+
+def test_numeric_gate_treats_a_missing_percent_sign_as_a_unit_error_not_hallucination() -> None:
+    example = generate_corrective_examples(1, "test", seed=93)[0]
+    first = example.bindings[0]
+    prediction = (
+        f"{first.entity} currently records {first.values[0].removesuffix('%')}. "
+        f"Its projected result is {first.values[1].removesuffix('%')}."
+    )
+
+    evaluation = evaluate_bindings(example, prediction)
+
+    assert evaluation.binding_accuracy < 1.0
+    assert evaluation.unsupported_numbers == ()
+    assert evaluation.numeric_precision == 1.0
+
+
+def test_recovery_corrective_examples_use_balanced_length_only() -> None:
+    examples = generate_corrective_examples(
+        6,
+        "train",
+        seed=94,
+        length_levels=(2,),
+    )
+
+    assert {example.length for example in examples} == {2}
 
 
 def test_production_prompt_freezes_mode_length_and_factual_controls() -> None:

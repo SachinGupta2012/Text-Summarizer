@@ -33,6 +33,7 @@ def generate_corrective_examples(
     split: CorrectiveSplit,
     *,
     seed: int,
+    length_levels: tuple[int, ...] = (1, 2, 3),
 ) -> tuple[CorrectiveExample, ...]:
     """Generate disjoint, exactly verifiable entity-number association examples."""
 
@@ -40,13 +41,15 @@ def generate_corrective_examples(
         raise ValueError("Corrective example count must be positive.")
     if split not in {"train", "validation", "test"}:
         raise ValueError("Unsupported corrective split.")
+    if not length_levels or any(level not in {1, 2, 3} for level in length_levels):
+        raise ValueError("Corrective length levels must contain values from one through three.")
     randomizer = random.Random(f"{seed}:{split}")
     examples: list[CorrectiveExample] = []
     scenarios = tuple(_ENTITY_POOLS)
     for index in range(count):
         scenario = scenarios[index % len(scenarios)]
         entities = _ENTITY_POOLS[scenario]
-        length = index % 3 + 1
+        length = length_levels[index % len(length_levels)]
         mode: SummaryMode = "bullet_points" if index % 4 == 1 else "paragraph"
         source_sections: list[str] = []
         short_sentences: list[str] = []

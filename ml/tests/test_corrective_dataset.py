@@ -195,3 +195,43 @@ def test_targeted_selection_is_mixed_reframed_and_leakage_safe(tmp_path: Path) -
     assert all(item.prompt[0].content == PRODUCTION_SYSTEM_PROMPT for item in train)
     assert all("<source>" in item.prompt[1].content for item in train)
     assert result.manifest.integrity.benchmark_overlap == 0
+
+
+def test_recovery_selection_is_general_first_and_uses_balanced_corrections(
+    tmp_path: Path,
+) -> None:
+    phase4 = tmp_path / "phase4"
+    examples = _write_phase4(phase4)
+    benchmark = tmp_path / "benchmark.jsonl"
+    benchmark.write_text(json.dumps({"record_id": examples[0].record_id}) + "\n", encoding="utf-8")
+    corrective = CorrectiveTrainingConfig(
+        corrective_fraction=0.25,
+        recovery_train_records=8,
+        recovery_validation_records=4,
+    )
+    training = Phase6Config(
+        recovery_train_records=8,
+        recovery_validation_records=4,
+        recovery_steps=2,
+    )
+
+    result = prepare_corrective_selection(
+        phase4,
+        benchmark,
+        tmp_path / "recovery-selection",
+        Tokenizer(),
+        corrective,
+        training,
+        Phase6RunMode.RECOVERY,
+    )
+    train = tuple(
+        SftExample.model_validate_json(line)
+        for line in result.manifest.train_path.read_text(encoding="utf-8").splitlines()
+    )
+    corrective_records = [item for item in train if item.dataset.startswith("corrective_")]
+
+    assert result.manifest.run_mode is Phase6RunMode.RECOVERY
+    assert result.manifest.train_records == 8
+    assert result.manifest.validation_records == 4
+    assert len(corrective_records) == 2
+    assert all("120-180 words" in item.prompt[-1].content for item in corrective_records)

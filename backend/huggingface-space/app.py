@@ -64,15 +64,11 @@ SUMMARY_WORD_TARGETS = {
     5: (450, 550),
 }
 SUMMARY_SOURCE_RATIOS = {1: 0.20, 2: 0.30, 3: 0.40, 4: 0.50, 5: 0.65}
-REPETITION_PENALTY = 1.08
-NO_REPEAT_NGRAM_SIZE = 5
 SUMMARY_MODES = {"paragraph", "bullet_points"}
 
 SYSTEM_PROMPT = (
-    "You are a precise general-purpose abstractive summarization assistant. Preserve the source's "
-    "actual subject, named entities, conditional relationships, numerical details, decisions, and "
-    "conclusions. Never replace a source term, competition, institution, measurement, or scenario "
-    "with a more familiar one. Do not invent information. Return only the requested output."
+    "You are a precise document summarization assistant. Preserve important facts, entities, "
+    "decisions, obligations, and conclusions. Do not invent information. Return only the summary."
 )
 
 
@@ -326,9 +322,6 @@ class SummarizerRuntime:
         generation_options: dict[str, Any] = {
             "do_sample": bool(self.policy.get("do_sample", False)),
             "max_new_tokens": limit,
-            "no_repeat_ngram_size": NO_REPEAT_NGRAM_SIZE,
-            "repetition_penalty": REPETITION_PENALTY,
-            "renormalize_logits": True,
             "use_cache": True,
             "pad_token_id": self.tokenizer.pad_token_id,
             "eos_token_id": self.tokenizer.eos_token_id,
@@ -558,6 +551,7 @@ class SummarizerRuntime:
             removed_statements = 0
             evidence_conflicts = 0
             model_output_preserved = False
+            candidate_grounding_failures = False
             if not routed_to_chunking:
                 generation_started = time.perf_counter()
                 result = self._generate(
@@ -599,6 +593,7 @@ class SummarizerRuntime:
                 filtered_text, removed = filter_unsupported_sentences(
                     result.text, selected_evidence, mode, source
                 )
+                candidate_grounding_failures = removed > 0
                 chosen_text, applied_removals, preserved = preserve_model_output(
                     result.text, filtered_text, removed, mode
                 )
@@ -616,7 +611,7 @@ class SummarizerRuntime:
                 coverage_target=COVERAGE_TARGETS[length],
             )
             repair_applied = False
-            if assessment.needs_repair:
+            if assessment.needs_repair and not candidate_grounding_failures:
                 uncovered_ids = set(assessment.uncovered_evidence_ids)
                 repair_evidence = select_repair_evidence(
                     selected_evidence,
@@ -672,6 +667,16 @@ class SummarizerRuntime:
                             coverage_target=COVERAGE_TARGETS[length],
                         )
                     stage_timings["repair_seconds"] = time.perf_counter() - repair_started
+
+            if assessment.needs_repair and candidate_grounding_failures:
+                assessment = replace(
+                    assessment,
+                    quality_warnings=(
+                        *assessment.quality_warnings,
+                        "The repair pass was skipped because the candidate contained provable "
+                        "grounding failures.",
+                    ),
+                )
 
             if removed_statements:
                 assessment = replace(

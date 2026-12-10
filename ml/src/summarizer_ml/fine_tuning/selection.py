@@ -115,6 +115,13 @@ def _validation_sample(
             config.sampling_seed,
             run_mode,
         )
+    if run_mode is Phase6RunMode.RECOVERY:
+        return _balanced_sample(
+            examples,
+            min(config.recovery_validation_records, len(examples)),
+            config.sampling_seed,
+            run_mode,
+        )
     grouped: dict[str, list[SftExample]] = defaultdict(list)
     for example in examples:
         grouped[example.dataset].append(example)
@@ -140,6 +147,7 @@ def _training_sample(
         Phase6RunMode.SMOKE: config.smoke_train_records,
         Phase6RunMode.CALIBRATION: config.calibration_train_records,
         Phase6RunMode.PILOT: config.pilot_train_records,
+        Phase6RunMode.RECOVERY: config.recovery_train_records,
     }
     if run_mode is Phase6RunMode.FULL:
         return tuple(sorted(examples, key=lambda item: (item.dataset, item.record_id)))

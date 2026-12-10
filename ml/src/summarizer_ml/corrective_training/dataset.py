@@ -237,6 +237,8 @@ def _targets(config: CorrectiveTrainingConfig, mode: Phase6RunMode) -> tuple[int
         return config.smoke_train_records, config.smoke_validation_records
     if mode is Phase6RunMode.CALIBRATION:
         return config.calibration_train_records, config.calibration_validation_records
+    if mode is Phase6RunMode.RECOVERY:
+        return config.recovery_train_records, config.recovery_validation_records
     return config.pilot_train_records, config.pilot_validation_records
 
 
@@ -258,7 +260,7 @@ def prepare_corrective_selection(
     training_config: Phase6Config,
     run_mode: Phase6RunMode,
 ) -> Phase6SelectionResult:
-    """Freeze a 70/30 general/corrective continuation-training selection."""
+    """Freeze a configured general/corrective continuation-training selection."""
 
     phase4_manifest_path = phase4_directory / "phase4-manifest.json"
     phase4_manifest = Phase4Manifest.model_validate_json(
@@ -296,16 +298,23 @@ def prepare_corrective_selection(
     selected_validation = list(
         _balanced_real(real_validation, real_validation_target, config.random_seed + 1)
     )
+    corrective_length_levels = (2,) if run_mode is Phase6RunMode.RECOVERY else (1, 2, 3)
     selected_train.extend(
         _materialize_corrective(example, tokenizer, config.max_sequence_tokens)
         for example in generate_corrective_examples(
-            train_corrective_count, "train", seed=config.random_seed
+            train_corrective_count,
+            "train",
+            seed=config.random_seed,
+            length_levels=corrective_length_levels,
         )
     )
     selected_validation.extend(
         _materialize_corrective(example, tokenizer, config.max_sequence_tokens)
         for example in generate_corrective_examples(
-            validation_corrective_count, "validation", seed=config.random_seed
+            validation_corrective_count,
+            "validation",
+            seed=config.random_seed,
+            length_levels=corrective_length_levels,
         )
     )
     selected_train.sort(

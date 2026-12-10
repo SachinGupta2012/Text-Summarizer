@@ -8,7 +8,7 @@ _NUMBER = re.compile(r"(?<!\w)\d+(?:[.,]\d+)?%?(?!\w)")
 
 
 def _numbers(text: str) -> set[str]:
-    return {value.replace(",", ".") for value in _NUMBER.findall(text)}
+    return {value.replace(",", ".").removesuffix("%") for value in _NUMBER.findall(text)}
 
 
 def evaluate_bindings(example: CorrectiveExample, prediction: str) -> BindingEvaluation:
@@ -17,13 +17,31 @@ def evaluate_bindings(example: CorrectiveExample, prediction: str) -> BindingEva
     segments = [
         value.strip() for value in re.split(r"(?<=[.!?])\s+|\n+", prediction) if value.strip()
     ]
+    active_entities: list[str | None] = []
+    active_entity: str | None = None
+    for segment in segments:
+        mentioned = [
+            binding.entity
+            for binding in example.bindings
+            if binding.entity.casefold() in segment.casefold()
+        ]
+        if len(mentioned) == 1:
+            active_entity = mentioned[0]
+        elif len(mentioned) > 1:
+            active_entity = None
+        active_entities.append(active_entity)
+
     matched = 0
     for binding in example.bindings:
-        entity_segments = [
-            value for value in segments if binding.entity.casefold() in value.casefold()
-        ]
-        if entity_segments and all(
-            any(expected.casefold() in segment.casefold() for segment in entity_segments)
+        if all(
+            any(
+                expected.casefold() in segment.casefold()
+                and (
+                    binding.entity.casefold() in segment.casefold()
+                    or active_entities[index] == binding.entity
+                )
+                for index, segment in enumerate(segments)
+            )
             for expected in binding.values[:2]
         ):
             matched += 1

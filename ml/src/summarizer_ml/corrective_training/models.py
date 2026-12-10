@@ -60,6 +60,8 @@ class CorrectiveTrainingConfig(BaseModel):
     calibration_validation_records: int = Field(default=32, ge=8)
     pilot_train_records: int = Field(default=1_200, ge=160)
     pilot_validation_records: int = Field(default=180, ge=32)
+    recovery_train_records: int = Field(default=320, ge=4)
+    recovery_validation_records: int = Field(default=64, ge=1)
     held_out_corrective_records: int = Field(default=90, ge=30)
     max_sequence_tokens: int = Field(default=4_096, ge=512)
     minimum_binding_accuracy: float = Field(default=0.95, ge=0, le=1)

@@ -13,6 +13,7 @@ class Phase6RunMode(StrEnum):
     SMOKE = "smoke"
     CALIBRATION = "calibration"
     PILOT = "pilot"
+    RECOVERY = "recovery"
     FULL = "full"
 
 
@@ -32,6 +33,9 @@ class Phase6Config(BaseModel):
     calibration_validation_records: int = Field(default=32, ge=1)
     calibration_steps: int = Field(default=10, ge=2)
     pilot_train_records: int = Field(default=4_000, ge=4)
+    recovery_train_records: int = Field(default=320, ge=4)
+    recovery_validation_records: int = Field(default=64, ge=1)
+    recovery_steps: int = Field(default=20, ge=2)
     validation_records_per_dataset: int = Field(default=25, ge=1)
     per_device_train_batch_size: int = Field(default=1, ge=1)
     per_device_eval_batch_size: int = Field(default=1, ge=1)

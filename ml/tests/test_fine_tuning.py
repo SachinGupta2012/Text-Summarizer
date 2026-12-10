@@ -260,6 +260,7 @@ def test_phase6_tokenization_masks_prompt_and_runtime_math() -> None:
     assert gradient_accumulation_steps(config, world_size=2) == 8
     assert gradient_accumulation_steps(config, world_size=1) == 16
     assert optimizer_steps(4_000, config, world_size=2) == 250
+    assert Phase6RunMode("recovery") is Phase6RunMode.RECOVERY
     projection = project_runtime(10, 100, 250)
     assert projection.seconds_per_step == 10
     assert projection.projected_hours == pytest.approx(2_500 / 3_600)

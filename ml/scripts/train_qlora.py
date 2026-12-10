@@ -115,6 +115,8 @@ def mode_steps(
         return config.smoke_steps
     if mode is Phase6RunMode.CALIBRATION:
         return config.calibration_steps
+    if mode is Phase6RunMode.RECOVERY:
+        return config.recovery_steps
     return optimizer_steps(manifest.train_records, config, world_size)
 
 
@@ -313,7 +315,7 @@ def main() -> None:
         return_tensors="pt",
     )
     callbacks = []
-    if mode in {Phase6RunMode.PILOT, Phase6RunMode.FULL}:
+    if mode in {Phase6RunMode.PILOT, Phase6RunMode.RECOVERY, Phase6RunMode.FULL}:
         callbacks.append(EvalLossEarlyStoppingCallback(patience=2))
     trainer = Trainer(
         model=model,

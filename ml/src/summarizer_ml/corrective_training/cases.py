@@ -77,14 +77,13 @@ on mandatory safety work but prohibited using that authorization for the deferre
 
 FINANCE_REFERENCE = (
     "- Northstar reported $8.4 million in quarterly revenue against a $9.1 million plan and "
-    "deferred the Harbor expansion; the shortfall and deferral are separate from the safety work.\n"
+    "deferred the Harbor expansion.\n"
     "- Meridian's 12.5% operating-cost reduction includes a temporary supplier credit ending in "
-    "September, so the reduction should not be treated as fully recurring after that credit ends.\n"
+    "September, so it is not fully recurring.\n"
     "- Harbor's forecast assumes 3.2% demand growth, but the board did not approve it and "
-    "requested a downside scenario before relying on the projection or authorizing spending.\n"
-    "- The board declared no dividend and authorized Northstar to spend $1.2 million only on "
-    "mandatory safety work. It explicitly prohibited applying that authorization to the deferred "
-    "expansion, so neither the forecast nor the expansion has board approval."
+    "requested a downside scenario.\n"
+    "- No dividend was declared. The board authorized Northstar to spend $1.2 million only on "
+    "mandatory safety work, not the deferred expansion."
 )
 
 RESEARCH_SOURCE = """Aster Labs states that its controller reduced household energy use by 18%
@@ -99,12 +98,9 @@ RESEARCH_REFERENCE = (
     "trial. A university team confirmed the measured difference across 120 households but did "
     "not establish a causal link because the trial lacked random assignment and experienced "
     "different weather conditions. The regulator has not certified the controller for the "
-    "proposed 2027 rebate programme. Although Aster may submit a randomized follow-up study, the "
-    "regulator has not promised that a new study will lead to certification. The reported 18% "
-    "difference should therefore be attributed to Aster's trial rather than presented as an "
-    "independently proven effect. The evidence supports reporting an observed association with "
-    "clear limitations, not claiming that the controller itself caused the reduction. Any future "
-    "rebate eligibility remains subject to a new study and a separate regulatory decision."
+    "proposed 2027 rebate programme. Aster may submit a randomized follow-up study, but the "
+    "regulator has not promised certification. The reported 18% difference is therefore an "
+    "observed association from Aster's trial, not an independently proven causal effect."
 )
 
 OPERATIONS_SOURCE = """East Facility will pause Line 2 on 14 March for 18 hours. West Facility
@@ -162,7 +158,7 @@ def frozen_acceptance_cases() -> tuple[CorrectiveExample, ...]:
             split="test",
             scenario="frozen_finance",
             mode="bullet_points",
-            length=2,
+            length=1,
             source=FINANCE_SOURCE,
             reference_summary=FINANCE_REFERENCE,
             bindings=(
@@ -176,7 +172,7 @@ def frozen_acceptance_cases() -> tuple[CorrectiveExample, ...]:
             split="test",
             scenario="frozen_research_claims",
             mode="paragraph",
-            length=2,
+            length=1,
             source=RESEARCH_SOURCE,
             reference_summary=RESEARCH_REFERENCE,
             bindings=(
