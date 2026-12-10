@@ -71,7 +71,9 @@ jobs:
       - name: Validate Compose
         run: docker compose config --quiet
       - name: Build service images
-        run: docker compose build
+        run: |
+          docker compose build
+          docker build --file backend/Dockerfile.lambda --tag docusense-lambda:test .
       - name: Start service images
         run: docker compose up --detach --wait --wait-timeout 90
       - name: Verify service endpoints

@@ -24,8 +24,8 @@ class Settings(BaseSettings):
         default="652a7f78e55a8a4741bd1ad6e2310bcd4cb174d299b15f372d7ec84381f13b1b",
         pattern=r"^[0-9a-f]{64}$",
     )
-    document_max_upload_mib: int = Field(default=10, ge=1, le=50)
-    document_max_pdf_pages: int = Field(default=30, ge=1, le=200)
+    document_max_upload_mib: int = Field(default=4, ge=1, le=50)
+    document_max_pdf_pages: int = Field(default=10, ge=1, le=200)
     document_max_extracted_characters: int = Field(default=100_000, ge=50, le=500_000)
     document_max_docx_expanded_mib: int = Field(default=50, ge=1, le=250)
     document_parse_timeout_seconds: float = Field(default=60, gt=0, le=60)

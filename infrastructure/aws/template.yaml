@@ -1,0 +1,72 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: DocuSense stateless summarizer API on AWS Lambda.
+
+Parameters:
+  FrontendOrigin:
+    Type: String
+    Description: Exact HTTPS origin of the production Vercel frontend.
+  HfSpaceUrl:
+    Type: String
+    Description: Hugging Face Space URL hosting the Qwen3 adapter inference API.
+  HfToken:
+    Type: String
+    NoEcho: true
+    Description: Read-only Hugging Face token used only by the Lambda function.
+  ExpectedAdapterSha256:
+    Type: String
+    Default: 652a7f78e55a8a4741bd1ad6e2310bcd4cb174d299b15f372d7ec84381f13b1b
+    AllowedPattern: '^[0-9a-f]{64}$'
+
+Resources:
+  SummarizerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      PackageType: Image
+      Architectures:
+        - x86_64
+      MemorySize: 2048
+      Timeout: 360
+      EphemeralStorage:
+        Size: 1024
+      ReservedConcurrentExecutions: 2
+      Environment:
+        Variables:
+          APP_ENV: production
+          APP_VERSION: '0.1.0'
+          FRONTEND_ORIGIN: !Ref FrontendOrigin
+          HF_SPACE_URL: !Ref HfSpaceUrl
+          HF_TOKEN: !Ref HfToken
+          HF_SPACE_API_NAME: summarize
+          HF_SPACE_TIMEOUT_SECONDS: '280'
+          HF_EXPECTED_ADAPTER_SHA256: !Ref ExpectedAdapterSha256
+          DOCUMENT_MAX_UPLOAD_MIB: '4'
+          DOCUMENT_MAX_PDF_PAGES: '10'
+          DOCUMENT_MAX_EXTRACTED_CHARACTERS: '100000'
+          DOCUMENT_MAX_DOCX_EXPANDED_MIB: '50'
+          DOCUMENT_PARSE_TIMEOUT_SECONDS: '60'
+          DOCUMENT_KEYWORD_COUNT: '10'
+      FunctionUrlConfig:
+        AuthType: NONE
+        InvokeMode: BUFFERED
+      Tags:
+        Application: docusense
+        Environment: production
+    Metadata:
+      DockerContext: ../..
+      Dockerfile: backend/Dockerfile.lambda
+      DockerTag: docusense-api-v2
+
+  SummarizerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${SummarizerFunction}
+      RetentionInDays: 14
+
+Outputs:
+  FunctionUrl:
+    Description: Public HTTPS endpoint configured as NEXT_PUBLIC_API_URL in Vercel.
+    Value: !GetAtt SummarizerFunctionUrl.FunctionUrl
+  FunctionName:
+    Description: Lambda function name used for logs and operational checks.
+    Value: !Ref SummarizerFunction

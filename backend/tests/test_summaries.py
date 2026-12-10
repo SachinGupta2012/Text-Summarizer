@@ -86,6 +86,13 @@ def test_default_adapter_identity_is_recovery_v2() -> None:
     )
 
 
+def test_default_public_document_limits_fit_lambda_function_url() -> None:
+    settings = Settings(app_env="test")
+
+    assert settings.document_max_upload_mib == 4
+    assert settings.document_max_pdf_pages == 10
+
+
 def test_summary_route_requires_remote_configuration() -> None:
     request = _request(
         Settings(

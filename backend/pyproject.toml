@@ -5,8 +5,10 @@ description = "HTTP API foundation for the transformer summarization platform"
 readme = "README.md"
 requires-python = ">=3.11,<3.12"
 dependencies = [
+  "awslambdaric>=3.1,<4",
   "charset-normalizer>=3.4,<4",
   "fastapi>=0.115.12,<0.116",
+  "mangum>=0.19,<0.20",
   "pillow>=11,<13",
   "pydantic-settings>=2.7,<3",
   "pymupdf>=1.25,<2",

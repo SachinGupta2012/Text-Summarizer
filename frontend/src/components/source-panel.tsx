@@ -207,7 +207,7 @@ export function SourcePanel({
                   Drag &amp; drop your document here, or <u>browse files</u>
                 </strong>
                 <span>
-                  PDF, DOCX, TXT, MD, MARKDOWN · Max 10 MiB · PDF max 30 pages
+                  PDF, DOCX, TXT, MD, MARKDOWN · Max 4 MiB · PDF max 10 pages
                 </span>
               </button>
             ) : (

@@ -1,0 +1,56 @@
+name: Deploy AWS Lambda
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-aws-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/setup-sam@v2
+        with:
+          use-installer: true
+
+      - uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Build Lambda image
+        run: sam build --template-file infrastructure/aws/template.yaml
+
+      - name: Deploy production stack
+        run: >-
+          sam deploy
+          --stack-name docusense-production
+          --region "${{ vars.AWS_REGION }}"
+          --resolve-image-repos
+          --capabilities CAPABILITY_IAM
+          --no-confirm-changeset
+          --no-fail-on-empty-changeset
+          --parameter-overrides
+          FrontendOrigin="${{ vars.VERCEL_ORIGIN }}"
+          HfSpaceUrl="${{ vars.HF_SPACE_URL }}"
+          HfToken="${{ secrets.HF_TOKEN }}"
+
+      - name: Publish deployment output
+        run: |
+          FUNCTION_URL=$(aws cloudformation describe-stacks \
+            --stack-name docusense-production \
+            --query "Stacks[0].Outputs[?OutputKey=='FunctionUrl'].OutputValue" \
+            --output text)
+          echo "### AWS Lambda deployment" >> "$GITHUB_STEP_SUMMARY"
+          echo "Function URL: $FUNCTION_URL" >> "$GITHUB_STEP_SUMMARY"
+          curl --fail --silent --show-error "${FUNCTION_URL}health/ready"

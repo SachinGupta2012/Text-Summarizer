@@ -148,7 +148,7 @@ function isSummaryResponse(value: unknown): value is SummaryResponse {
 function messageForStatus(status: number): string {
   switch (status) {
     case 413:
-      return 'The selected document is larger than the 10 MiB upload limit.';
+      return 'The selected document is larger than the 4 MiB upload limit.';
     case 415:
       return 'This file type is not supported. Choose PDF, DOCX, TXT, or Markdown.';
     case 422:

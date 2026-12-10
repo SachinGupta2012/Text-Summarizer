@@ -16,7 +16,8 @@ import { AppHeader, type ServiceState } from './app-header';
 import { ResultPanel } from './result-panel';
 import { SourcePanel, type InputKind } from './source-panel';
 
-const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const MAX_UPLOAD_MIB = 4;
+const MAX_UPLOAD_BYTES = MAX_UPLOAD_MIB * 1024 * 1024;
 const SUPPORTED_EXTENSIONS = new Set(['pdf', 'docx', 'txt', 'md', 'markdown']);
 
 const SAMPLE_TEXT = `The city council approved a new public transport plan on Tuesday after a six-week consultation with residents and transit operators. The plan adds twenty electric buses, creates three new routes connecting underserved neighborhoods, and increases service during peak hours. Implementation will begin in January and is expected to finish within eighteen months. The council allocated twelve million dollars to the project and will publish progress reports every three months. Officials said the program should reduce commute times, lower emissions, and improve access to hospitals, schools, and employment centers.`;
@@ -24,7 +25,7 @@ const SAMPLE_TEXT = `The city council approved a new public transport plan on Tu
 function fileValidation(file: File | null): string | null {
   if (!file) return null;
   if (file.size > MAX_UPLOAD_BYTES) {
-    return 'This file exceeds the 10 MiB upload limit.';
+    return `This file exceeds the ${MAX_UPLOAD_MIB} MiB upload limit.`;
   }
   const extension = file.name.split('.').pop()?.toLowerCase() ?? '';
   if (!SUPPORTED_EXTENSIONS.has(extension)) {
