@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import tarfile
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -28,6 +29,7 @@ from summarizer_ml.evaluation import (
     regenerate_capped_predictions,
     select_phase7_examples,
     select_worker_examples,
+    verify_model_package,
 )
 from summarizer_ml.training_data import (
     ChatMessage,
@@ -452,7 +454,7 @@ def test_phase8_repairs_caps_selects_policy_and_packages_adapter(tmp_path: Path)
     assert report.remaining_caps == 0
     assert report.integrity.final_comparison_accepted
 
-    package_directory = phase8 / "package"
+    package_directory = phase8 / "qwen3-summarizer-adapter-v1"
     archive_path = phase8 / "qwen3-summarizer-adapter-v1.tar.gz"
     package_manifest = create_model_package(
         adapter_directory,
@@ -465,5 +467,18 @@ def test_phase8_repairs_caps_selects_policy_and_packages_adapter(tmp_path: Path)
         model_revision="test-revision",
     )
     assert package_manifest.adapter_sha256
+    assert package_manifest.package_name == "qwen3-summarizer-adapter-v1"
+    assert package_manifest.evaluation_report_sha256
     assert archive_path.is_file()
     assert (package_directory / "model-manifest.json").is_file()
+    verified = verify_model_package(package_directory, archive_path)
+    assert verified == package_manifest
+    with tarfile.open(archive_path, mode="r:gz") as archive:
+        assert all(
+            member.name.startswith("qwen3-summarizer-adapter-v1/")
+            for member in archive.getmembers()
+        )
+
+    (package_directory / "unexpected.txt").write_text("unexpected", encoding="utf-8")
+    with pytest.raises(ValueError, match="directory inventory"):
+        verify_model_package(package_directory, archive_path)

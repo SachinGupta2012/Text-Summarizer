@@ -505,15 +505,18 @@ def create_model_package(
     adapter_directory: Path,
     tokenizer_directory: Path,
     generation_policy_path: Path,
-    phase8_report_path: Path,
+    evaluation_report_path: Path,
     package_directory: Path,
     archive_path: Path,
     *,
     model_id: str,
     model_revision: str,
+    package_name: str = "qwen3-summarizer-adapter-v1",
 ) -> ModelPackageManifest:
     """Create and hash the compact adapter package used by inference services."""
 
+    if Path(package_name).name != package_name or package_name in {"", ".", ".."}:
+        raise ValueError("Package name must be one safe path component.")
     if not adapter_directory.is_dir() or not tokenizer_directory.is_dir():
         raise FileNotFoundError("Adapter or tokenizer directory is missing.")
     source_files = tuple(
@@ -538,7 +541,7 @@ def create_model_package(
         copied.append(destination)
     for source, name in (
         (generation_policy_path, "generation-policy.json"),
-        (phase8_report_path, "evaluation-report.json"),
+        (evaluation_report_path, "evaluation-report.json"),
     ):
         destination = staging_directory / name
         shutil.copy2(source, destination)
@@ -546,10 +549,16 @@ def create_model_package(
     adapter_path = staging_directory / "adapter_model.safetensors"
     files = {path.name: sha256_file(path) for path in sorted(copied)}
     manifest = ModelPackageManifest(
+        package_name=package_name,
         model_id=model_id,
         model_revision=model_revision,
         adapter_sha256=sha256_file(adapter_path),
-        phase8_report_sha256=sha256_file(phase8_report_path),
+        evaluation_report_sha256=sha256_file(evaluation_report_path),
+        phase8_report_sha256=(
+            sha256_file(evaluation_report_path)
+            if evaluation_report_path.name == "phase8-final-report.json"
+            else None
+        ),
         files=files,
     )
     manifest_path = staging_directory / "model-manifest.json"
@@ -563,6 +572,50 @@ def create_model_package(
     temporary = archive_path.with_name(f"{archive_path.name}.tmp")
     with tarfile.open(temporary, mode="w:gz", compresslevel=3) as archive:
         for path in (*sorted(copied), manifest_path):
-            archive.add(path, arcname=f"qwen3-summarizer-adapter-v1/{path.name}", recursive=False)
+            archive.add(path, arcname=f"{package_name}/{path.name}", recursive=False)
     temporary.replace(archive_path)
+    return manifest
+
+
+def verify_model_package(
+    package_directory: Path,
+    archive_path: Path,
+) -> ModelPackageManifest:
+    """Verify package files, identities, and the exact safe archive inventory."""
+
+    manifest_path = package_directory / "model-manifest.json"
+    if not manifest_path.is_file() or not archive_path.is_file():
+        raise FileNotFoundError("Model package manifest or archive is missing.")
+    manifest = ModelPackageManifest.model_validate_json(manifest_path.read_text(encoding="utf-8"))
+    if package_directory.name != manifest.package_name:
+        raise ValueError("Package directory name does not match its manifest.")
+    expected_package_files = {*manifest.files, "model-manifest.json"}
+    actual_package_files = {path.name for path in package_directory.iterdir() if path.is_file()}
+    if actual_package_files != expected_package_files:
+        raise ValueError("Model package directory inventory does not match its manifest.")
+    for name, expected_hash in manifest.files.items():
+        if Path(name).name != name:
+            raise ValueError(f"Unsafe package manifest filename: {name}")
+        path = package_directory / name
+        if not path.is_file() or sha256_file(path) != expected_hash:
+            raise ValueError(f"Package file checksum mismatch: {name}")
+    adapter_path = package_directory / "adapter_model.safetensors"
+    if sha256_file(adapter_path) != manifest.adapter_sha256:
+        raise ValueError("Packaged adapter checksum does not match its manifest.")
+    evaluation_path = package_directory / "evaluation-report.json"
+    if sha256_file(evaluation_path) != manifest.evaluation_report_sha256:
+        raise ValueError("Packaged evaluation report checksum does not match its manifest.")
+    policy = GenerationPolicy.model_validate_json(
+        (package_directory / "generation-policy.json").read_text(encoding="utf-8")
+    )
+    if policy.model_id != manifest.model_id or policy.adapter_sha256 != manifest.adapter_sha256:
+        raise ValueError("Generation policy identity does not match the packaged adapter.")
+    expected_members = {f"{manifest.package_name}/{name}" for name in expected_package_files}
+    with tarfile.open(archive_path, mode="r:gz") as archive:
+        members = archive.getmembers()
+        if any(member.issym() or member.islnk() or not member.isfile() for member in members):
+            raise ValueError("Model archive contains a link or non-file member.")
+        actual_members = {member.name for member in members}
+    if actual_members != expected_members:
+        raise ValueError("Model archive inventory does not match its manifest.")
     return manifest

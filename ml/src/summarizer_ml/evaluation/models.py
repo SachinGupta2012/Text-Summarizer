@@ -362,9 +362,11 @@ class ModelPackageManifest(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    schema_version: str = "1.0"
+    schema_version: str = "1.1"
+    package_name: str
     model_id: str
     model_revision: str
     adapter_sha256: str
-    phase8_report_sha256: str
+    evaluation_report_sha256: str
+    phase8_report_sha256: str | None = None
     files: dict[str, str]

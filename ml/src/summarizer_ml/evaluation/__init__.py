@@ -23,6 +23,7 @@ from summarizer_ml.evaluation.finalization import (
     create_model_package,
     finalize_phase8,
     overlay_repairs,
+    verify_model_package,
 )
 from summarizer_ml.evaluation.metrics import (
     evaluate_baseline,
@@ -102,4 +103,5 @@ __all__ = [
     "select_worker_examples",
     "sha256_file",
     "summarize_predictions",
+    "verify_model_package",
 ]
