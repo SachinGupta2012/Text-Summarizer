@@ -36,6 +36,7 @@ jobs:
           sam deploy
           --stack-name docusense-production
           --region "${{ vars.AWS_REGION }}"
+          --resolve-s3
           --resolve-image-repos
           --capabilities CAPABILITY_IAM
           --no-confirm-changeset
